@@ -10,7 +10,7 @@
   <a href="#build">Build from source</a>
 </p>
 <p align="center">macOS 14+ · Apple silicon &amp; Intel · Free for noncommercial use</p>
-<p align="center">Current build: <strong>0.14.4 (76)</strong> · <a href="CHANGELOG.md">What's changed since 0.13.2</a></p>
+<p align="center">Current build: <strong>0.15.0 (80)</strong> · <a href="CHANGELOG.md">What's changed since 0.13.2</a></p>
 
 ![Snow, rain, storm clouds, mist, fireflies and autumn leaves rendered by Aeolian](docs/assets/scenes.png)
 
@@ -27,9 +27,9 @@ the app targets your display's native refresh rate, including 120 Hz ProMotion
 (up to 60 Hz in Low Power Mode).*
 
 - **Sweep and scatter.** Push through snow and leaves, stir mist, or flick water into splashes.
-- **Move your windows.** Drifts follow their ledges. Fast drags send snow, leaves and water falling to the surfaces below.
+- **Move your windows.** Drifts follow their ledges. Fast drags send snow, leaves and water falling to the surfaces below. High window edges retain a steady supply instead of rapidly recycling caught material, so maximized windows do not fill much faster.
 - **Watch the weather change.** New effects arrive immediately while the old scene naturally melts, dries or dissipates.
-- **Keep working.** Controls remain accessible. A window at the top edge covers the weather within its own outline; 70% screen coverage moves the scene behind windows.
+- **Keep working.** Controls remain accessible. Existing drops keep their depth as windows move. A maximized desktop window sends new drops behind windows; Dock deposits stay naturally occluded without being discarded. **Always Behind Windows** sets a consistent background placement.
 
 | Weather | Seasonal Drift | Wildlife |
 | --- | --- | --- |
@@ -53,6 +53,16 @@ Birds arrive in groups of 2–5, usually alone with an occasional second flock a
 quiet gaps. Some groups pass by; others choose one or several spaced window perches,
 with varied resting times and mostly related species. Gentle drags carry resting birds,
 while a shake makes them fly away.
+
+At freezing temperatures, **Frosted** softly clouds the inner edges of windows and
+the Dock with a pale blue, feathered texture. It has no cracks or exterior glow.
+Actual air temperature controls its gradual formation and thawing. Traffic lights
+and the central working area stay clear; frost needs no screenshot access.
+Above 28°C, heat mirages gently refract the background above window ledges, the
+Dock and the desktop floor, strengthening toward 45°C. **Heat Refraction** uses
+the existing Screenshot Access permission and occasional cached screenshots; its
+displacement animates on the GPU between captures. Without access, a faint shimmer
+remains available. Snow, ice, rain and fog suppress heat mirages.
 
 **Live Weather** continuously shapes cloud cover, rain density and drop motion from
 local measurements, with shared gusts and shelter behind windows. Humidity affects
@@ -137,8 +147,8 @@ sweeping through one releases its individual seeds in a soft burst.
    The panel forms outward from the Aeolian icon, followed by the text and controls.
    Choose **Next** to review permissions, or **Skip setup** to restore your previous
    choices. New installs remain empty when setup is skipped.
-4. The final screen leads to an arrow below Aeolian's menu-bar icon. Open the icon to
-   finish setup; the arrow fades away. **Settings → Show Setup…** reopens the guide.
+4. The customisation panel gathers into **Next**, which becomes a flowing ribbon
+   of wind and the desktop's autumn leaves. A rolling curl opens out past Aeolian's menu-bar icon while the arrow fades in beneath it. Open the icon to finish setup; the arrow fades away. **Settings → Show Setup…** reopens the guide.
 
 <p align="center"><img src="docs/assets/welcome.png" width="400" alt="Aeolian welcome, with the app's weather icon, soft ambient light and optional setup"></p>
 
@@ -168,7 +178,11 @@ presets, it opens the editor directly. **New atmosphere** starts with no effects
 `atmos2`, etc. and remain editable at the top.
 
 The editor has four tabs: **Weather**, **Drift**, **Wildlife** and **Advanced**.
-Advanced holds intensity, wind and cloud coverage. Selecting weather suggests a
+Advanced holds intensity, wind, cloud coverage and a centred **Temperature** slider.
+The middle is neutral; the ends give maximum Frosted and maximum Heat. Choosing an
+effect suggests a suitable balance. Snow, sleet, hail, rain, storms and mist restrict
+the thumb to the cold half; other effects allow the full range. New atmospheres
+start neutral, and saved atmospheres retain their temperature balance. Selecting weather suggests a
 suitable cloud coverage, which you can then adjust. Select an active tile again to
 remove that layer. **Save** stays at the bottom right and stores all three layers
 and advanced settings. A preset's icon follows Weather, then Drift, then Wildlife.
@@ -187,7 +201,7 @@ scaled consistently and appears once per weather view.
 The rounded welcome and permissions screens use native controls, light/dark
 appearance and smooth, centred transitions, with reduced-motion alternatives.
 Effects return gently after Skip or setup completion, including previously formed clouds. Location
-supports Live Weather; Screenshot Access supports desktop reflections and fog bloom;
+supports Live Weather; Screenshot Access supports desktop reflections, fog bloom and heat refraction;
 Open at Login and Automatic Updates are optional. Permissions are requested only when you choose to allow
 them or explicitly enable a feature that needs them. Missing permissions never block
 the **Next** button.
@@ -255,7 +269,7 @@ Failed replacement restores the previous copy. There is no persistent update hel
 ## Privacy & weather sources
 
 - **Location Services** is requested through setup or an explicit Live Weather/Refresh action. A more accurate fix and neighbourhood-first place names improve local labels. Weather coordinates are rounded to roughly a kilometre; reverse geocoding uses coordinates rounded to roughly 100 metres. Location and weather readings remain in memory.
-- **Screenshot Access** permits occasional reduced-resolution screenshots for water reflections and fog bloom. No `SCStream`, video or audio recording is used. IOSurface images stay in GPU-accessible memory and are never saved or uploaded. Aeolian windows and off-screen/fully covered windows are excluded. macOS still grants this through its **Screen & System Audio Recording** privacy category and controls any access indicators; screenshot APIs do not provide a promise that no indicator will appear. Stop Sharing/permission revocation is respected until an explicit capture choice resumes it.
+- **Screenshot Access** permits occasional reduced-resolution screenshots for water reflections, fog bloom and heat refraction. No `SCStream`, video or audio recording is used. IOSurface images stay in GPU-accessible memory and are never saved or uploaded. Aeolian windows and off-screen/fully covered windows are excluded. macOS still grants this through its **Screen & System Audio Recording** privacy category and controls any access indicators; screenshot APIs do not provide a promise that no indicator will appear. Stop Sharing/permission revocation is respected until an explicit capture choice resumes it.
 - **Automatic · Apple First** tries Apple on every request, retries it once after a second, then clearly labels any Open-Meteo fallback. Transient fallback checks Apple again after 30 seconds, backing off to five minutes. Selecting Apple also permits this labelled fallback after its retry; selecting Open-Meteo requests only that provider. Attribution-image failures never discard a successful weather reading.
 
 The distributed app uses native WeatherKit authorization for all Macs; users do not

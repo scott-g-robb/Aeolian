@@ -181,7 +181,7 @@ must project a horizontal orbit around the stem, never a flat screen-plane pinwh
 Check diagonal window throws for both velocity components, cohesive blobs and thin
 ligaments during fast cursor strokes, and sharp foam bubbles fading within a second.
 All six floating drift styles must share splash momentum. Maple rotor inclination
-and lean must vary between individual seeds. The current release is 0.14.4 (build 76).
+and lean must vary between individual seeds. The current development version is 0.15.0 (build 80).
 Keep the previous stable 0.14.0 artifacts; discard superseded experimental packages.
 
 For build 50, check flotation on the landing frame and after water rises beneath
@@ -711,6 +711,42 @@ published unnotarized releases are expected to fail that last check. The existin
 installer tests still cover waiting for old processes, atomic replacement, rollback
 and silent relaunch. Verification logs are in build/verification/release144 and
 build/verification/notary-0.14.4-76. GitHub uploading remains a separate step.
+
+## 0.15.0 thermal and welcome checks
+
+Snow and botanical particles replenish after travelling the vertical distance
+skipped by their previous landing off screen. This preserves the ordinary supply
+per screen column instead of speeding up a fixed particle budget when a window
+reaches the top. Check partial-width, full-width and several adjacent top edges,
+and preserve existing deposits through maximize/restore. Precipitation already
+uses a timed source rather than recycling landing particles.
+
+The welcome gust uses the existing rendered leaf sprites and one rolling current.
+Arc-length sampling and a single continuous acceleration/deceleration avoid renewed
+pushes at spline joins. Each leaf integrates drag against that current throughout
+the flight; no timed breakaway, outward impulse or target attraction is used.
+Check the retained loop, smooth arrival at the arrow tip, and independent flutter
+at the display's native refresh rate. The arrow remains still during the arrival.
+
+Frost must appear entirely inside rounded window and Dock bounds, feathering
+inward as a soft icy texture without cracks or an exterior glow. Test floating,
+overlapping and maximized windows. The complete traffic-light pocket and central
+working area remain clear. Frost uses no screenshots, retains its settled drawable
+while idle and wakes on native geometry notifications.
+
+Heat Refraction uses the existing screenshot cache and Screenshot Access choice.
+Visible heat requests a desktop refresh at most every two seconds, slower on
+battery and in Low Power Mode; the GPU animates the displacement between updates.
+Its toggle is independent of water and Fog Bloom. Stop Sharing, permission denial,
+setup, sleep and inactive sessions must still stop capture. Without access, retain
+the faint procedural shimmer and never request permission from a weather update.
+The full-screen and short Dock render passes must sample identical display
+coordinates, and neither displaced samples nor presentation may cross into window
+content. GPU regressions verify movement of actual background detail.
+
+```sh
+ATMOS_TEST_NATIVE_LIFECYCLE=1 ATMOS_RENDER_DIR=/tmp/aeolian-150 ./test.sh
+```
 
 ## Mac App Store
 

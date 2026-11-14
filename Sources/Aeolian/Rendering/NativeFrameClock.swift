@@ -10,19 +10,27 @@ final class NativeFrameClock: NSObject, CAMetalDisplayLinkDelegate {
   private var invalidated = false
   private var paused = false
   private var clearPending = false
+  private var holdingFrame = false
   private(set) var deliveredFrames = 0
   private(set) var presentedFrames = 0
   private(set) var clearedFrames = 0
   var isPaused: Bool {
     get { invalidated || paused }
     set {
-      guard !invalidated, paused != newValue else { return }
+      guard !invalidated, paused != newValue || (newValue && holdingFrame) else { return }
+      holdingFrame = false
       paused = newValue
       clearPending = newValue
       // Consume one supplied drawable for a transparent frame before stopping.
       // Calling nextDrawable manually is invalid even while this link is paused.
       link.isPaused = false
     }
+  }
+  /// A completely static composition can leave its last surface on screen.
+  /// Explicit suspension still consumes a transparent drawable, even from here.
+  func holdFrame() {
+    guard !invalidated else { return }
+    paused = true; holdingFrame = true; clearPending = false; link.isPaused = true
   }
   init?(view: MTKView, renderer: Renderer) {
     guard let layer = view.layer as? CAMetalLayer else { return nil }

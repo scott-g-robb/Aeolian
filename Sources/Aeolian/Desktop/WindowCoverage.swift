@@ -2,6 +2,12 @@ import Foundation
 
 /// Computes the union, so overlapping windows never count the same screen pixels twice.
 enum WindowCoverage {
+  static func hasMaximizedWindow(screen: CGRect, top: CGFloat, windows: [CGRect]) -> Bool {
+    windows.contains { frame in
+      frame.width >= screen.width*0.90 && frame.height >= top*0.80
+        && abs(frame.maxY-top) <= 5 && frame.intersects(screen)
+    }
+  }
   static func fraction(of screen: CGRect, windows: [CGRect]) -> CGFloat {
     guard screen.width > 0, screen.height > 0 else { return 0 }
     let clipped = windows.map { $0.intersection(screen) }.filter { !$0.isNull && !$0.isEmpty }

@@ -24,6 +24,7 @@ final class WelcomeController: NSObject {
   private(set) var progress = SetupProgress()
   private var window: SetupWindow?
   private var guide: NSWindow?
+  private var departure: NSWindow?
   private var permissionTimer: Timer?
   private var anchorTimer: Timer?
   private var observer: NSObjectProtocol?
@@ -35,10 +36,12 @@ final class WelcomeController: NSObject {
 
   deinit {
     permissionTimer?.invalidate(); anchorTimer?.invalidate()
+    window?.orderOut(nil); guide?.orderOut(nil); departure?.orderOut(nil)
     if let observer { NotificationCenter.default.removeObserver(observer) }
   }
 
   func show() {
+    _ = OnboardingLeafArtwork.images
     let size = CGSize(width: 520, height: 530)
     let window = SetupWindow(contentRect: CGRect(origin: .zero, size: size),
       styleMask: .borderless, backing: .buffered, defer: false)
@@ -182,18 +185,54 @@ final class WelcomeController: NSObject {
   }
 
   private func revealMenuBar() {
-    guard let window else { return }
+    guard let window, let page = window.contentView as? SetupPageView else { return }
     transitioning = true
     permissionTimer?.invalidate(); permissionTimer = nil
-    let frame = window.frame
-    let top = window.screen?.frame.maxY ?? NSScreen.main?.frame.maxY ?? frame.maxY
-    animate(duration: 0.35, changes: {
-      window.animator().alphaValue = 0
-      if !self.calm { window.animator().setFrameOrigin(CGPoint(x: frame.minX, y: top + 16)) }
-    }) { [weak self] in
-      guard let self else { return }
-      window.orderOut(nil); self.window = nil; transitioning = false
+    page.layoutSubtreeIfNeeded()
+    let seed = page.convert(page.next.bounds, from: page.next)
+    let source = window.convertToScreen(seed)
+    let anchor = menuAnchor()
+    if calm || anchor == nil {
+      // Reduced Motion keeps the spatial cue, without a screen-crossing flight.
+      animate(duration: 0.2, changes: { window.animator().alphaValue = 0 }) { [weak self] in
+        guard let self, !completed else { return }
+        window.orderOut(nil); self.window = nil; transitioning = false
+        showGuide()
+      }
+      return
+    }
+    let anchorFrame = anchor!
+    let destination = Self.guideFrame(anchor: anchorFrame)
+    let target = CGPoint(x: anchorFrame.midX, y: destination.minY + 91)
+    let flightFrame = window.frame.union(destination).insetBy(dx: -200, dy: -140)
+    let flight = NSWindow(contentRect: flightFrame, styleMask: .borderless, backing: .buffered, defer: false)
+    flight.isOpaque = false; flight.backgroundColor = .clear; flight.hasShadow = false
+    flight.ignoresMouseEvents = true; flight.isReleasedWhenClosed = false
+    flight.identifier = AeolianPanelPresentation.identifier
+    flight.level = Self.frontLevel
+    flight.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+    let scene = SetupDepartureView(frame: CGRect(origin: .zero, size: flightFrame.size),
+      source: source.offsetBy(dx: -flightFrame.minX, dy: -flightFrame.minY),
+      target: CGPoint(x: target.x-flightFrame.minX, y: target.y-flightFrame.minY))
+    flight.contentView = scene
+    departure = flight
+    let start = CACurrentMediaTime() + 0.03
+    page.prepareDeparture(toward: seed, startTime: start)
+    window.hasShadow = false
+    flight.orderFrontRegardless()
+    scene.play(startTime: start)
+    DispatchQueue.main.asyncAfter(deadline: .now() + SetupDepartureView.closingDuration + 0.04) { [weak self] in
+      guard let self, !completed else { return }
+      window.orderOut(nil); self.window = nil
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + SetupDepartureView.arrivalTime + 0.03) { [weak self] in
+      guard let self, !completed else { return }
+      transitioning = false
       showGuide()
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + SetupDepartureView.duration + 0.06) { [weak self] in
+      flight.orderOut(nil)
+      if self?.departure === flight { self?.departure = nil }
     }
   }
 
@@ -209,12 +248,12 @@ final class WelcomeController: NSObject {
     guide.isReleasedWhenClosed = false
     guide.contentView = MenuBarGuideView(frame: CGRect(x: 0, y: 0, width: 210, height: 105))
     self.guide = guide
+    guide.alphaValue = 0
     placeGuide()
-    guide.alphaValue = 0; guide.orderFrontRegardless()
-    animate(duration: 0.3) { guide.animator().alphaValue = 1 }
     if !calm, let layer = guide.contentView?.layer {
       let float = CABasicAnimation(keyPath: "transform.translation.y")
-      float.fromValue = -2; float.toValue = 2; float.duration = 1.3
+      float.fromValue = 0; float.toValue = 2; float.duration = 1.3
+      float.beginTime = layer.convertTime(CACurrentMediaTime()+SetupDepartureView.duration-SetupDepartureView.arrivalTime,from:nil)
       float.autoreverses = true; float.repeatCount = .infinity
       float.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
       layer.add(float, forKey: "gentleGuide")
@@ -227,14 +266,21 @@ final class WelcomeController: NSObject {
 
   private func placeGuide() {
     guard let guide, let anchor = menuAnchor() else { guide?.orderOut(nil); return }
+    let frame = Self.guideFrame(anchor: anchor)
+    if guide.frame.origin != frame.origin { guide.setFrameOrigin(frame.origin) }
+    (guide.contentView as? MenuBarGuideView)?.arrowX = anchor.midX - frame.minX
+    if !guide.isVisible {
+      guide.alphaValue = 0; guide.orderFrontRegardless()
+      animate(duration: 0.5) { guide.animator().alphaValue = 1 }
+    }
+  }
+
+  static func guideFrame(anchor: CGRect) -> CGRect {
     let screen = NSScreen.screens.first { $0.frame.intersects(anchor) }
     let bounds = screen?.frame ?? anchor.insetBy(dx: -200, dy: -200)
     let x = min(bounds.maxX - 214, max(bounds.minX + 4, anchor.midX - 105))
     let y = min(anchor.minY - 109, bounds.maxY - 135)
-    let origin = CGPoint(x: x, y: y)
-    if guide.frame.origin != origin { guide.setFrameOrigin(origin) }
-    (guide.contentView as? MenuBarGuideView)?.arrowX = anchor.midX - x
-    if !guide.isVisible { guide.orderFrontRegardless() }
+    return CGRect(x: x, y: y, width: 210, height: 105)
   }
 
   private func finish() {
@@ -245,6 +291,7 @@ final class WelcomeController: NSObject {
     permissionTimer = nil; anchorTimer = nil
     window?.orderOut(nil); window = nil
     guide?.orderOut(nil); guide = nil
+    departure?.orderOut(nil); departure = nil
     if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
     if let completion = progress.completion { finished(completion) }
   }
@@ -429,6 +476,25 @@ final class SetupPageView: NSView {
       view.subviews.forEach(finish)
     }
     subviews.forEach(finish)
+  }
+  func prepareDeparture(toward seed: CGRect, startTime: CFTimeInterval) {
+    finishEntrance()
+    next.isHidden = true // Its matching capsule now belongs to the flight scene.
+    guard let layer else { return }
+    let mask = CAShapeLayer(); mask.frame = bounds
+    let end = CGPath(roundedRect: seed, cornerWidth: 18, cornerHeight: 18, transform: nil)
+    mask.path = end; mask.fillColor = NSColor.white.cgColor; layer.mask = mask
+    let fold = CABasicAnimation(keyPath: "path")
+    fold.fromValue = CGPath(roundedRect: bounds, cornerWidth: 28, cornerHeight: 28, transform: nil)
+    fold.toValue = end; fold.duration = SetupDepartureView.closingDuration
+    fold.beginTime = mask.convertTime(startTime, from: nil); fold.fillMode = .backwards
+    fold.timingFunction = CAMediaTimingFunction(controlPoints: 0.65, 0, 0.25, 1)
+    mask.add(fold, forKey: "gatheringAtmosphere")
+    let fade = CAKeyframeAnimation(keyPath: "opacity")
+    fade.values = [1, 1, 0]; fade.keyTimes = [0, 0.55, 1]
+    fade.duration = SetupDepartureView.closingDuration
+    fade.beginTime = layer.convertTime(startTime, from: nil); fade.fillMode = .backwards
+    layer.opacity = 0; layer.add(fade, forKey: "departingAtmosphere")
   }
   private func label(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular,
     color: NSColor = .labelColor) -> NSTextField {

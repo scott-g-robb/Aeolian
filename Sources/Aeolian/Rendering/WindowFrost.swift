@@ -1,0 +1,111 @@
+import MetalKit
+
+/// Soft frost grows inward over the glass, leaving controls and the working
+/// area clear. Its texture is static once formed and needs no desktop capture.
+struct FrostState {
+  private(set) var amount: Float = 0
+  private var clearing: Float = 0
+  var isRecovering: Bool { clearing > 0 }
+  mutating func clear() { clearing = 4 }
+  func isSettled(temperature: Float?) -> Bool {
+    clearing == 0 && abs(amount-Self.target(temperature: temperature)) < 0.0003
+  }
+  static func target(temperature: Float?) -> Float {
+    guard let temperature, temperature.isFinite, temperature <= 0 else { return 0 }
+    return min(1, 0.22 + max(0, -temperature) * 0.065)
+  }
+  mutating func step(temperature: Float?, dt: Float) {
+    let dissolving = clearing > 0
+    clearing = max(0, clearing-dt)
+    let target = dissolving ? 0 : Self.target(temperature: temperature)
+    amount += (target-amount) * (1-exp(-dt/(dissolving ? 0.45 : target > amount ? 1.6 : 7)))
+    if target == 0 && amount < 0.001 { amount = 0 }
+  }
+}
+
+final class WindowFrost {
+  private let pipeline: MTLRenderPipelineState
+  struct Uniforms {
+    var size: SIMD2<Float>
+    var amount: Float
+    var index: UInt32
+    var frame: SIMD4<Float>
+    var details: SIMD4<Float> // radius, stable seed, protect title-bar controls, reserved
+  }
+  init(device: MTLDevice, format: MTLPixelFormat) throws {
+    let library = try device.makeLibrary(source: Self.source, options: nil)
+    let descriptor = MTLRenderPipelineDescriptor()
+    descriptor.vertexFunction = library.makeFunction(name: "frostVertex")
+    descriptor.fragmentFunction = library.makeFunction(name: "frostFragment")
+    let colour = descriptor.colorAttachments[0]!
+    colour.pixelFormat = format; colour.isBlendingEnabled = true
+    colour.sourceRGBBlendFactor = .one; colour.sourceAlphaBlendFactor = .one
+    colour.destinationRGBBlendFactor = .oneMinusSourceAlpha
+    colour.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+    pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+  }
+
+  func encode(with encoder: MTLRenderCommandEncoder, size: SIMD2<Float>, amount: Float,
+    frames: [SIMD4<Float>], ids: [UInt32], radius: Float = 18, opacities: [Float] = [], protectsControls: Bool = true) {
+    guard amount > 0.001, !frames.isEmpty else { return }
+    encoder.setRenderPipelineState(pipeline)
+    let frames = Array(frames.prefix(128))
+    frames.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
+    for (i, frame) in frames.enumerated() {
+      let seed = i < ids.count ? ids[i] % 65521 : UInt32(i)
+      var u = Uniforms(size: size, amount: amount * (i < opacities.count ? opacities[i] : 1), index: UInt32(i), frame: frame,
+        details: SIMD4(radius, Float(seed), protectsControls ? 1 : 0, 0))
+      encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
+      encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
+      encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+    }
+  }
+
+  static let source = """
+  #include <metal_stdlib>
+  using namespace metal;
+  struct FrostUniforms { float2 size; float amount; uint index; float4 frame; float4 details; };
+  struct FrostVertex { float4 position [[position]]; float2 point; };
+  vertex FrostVertex frostVertex(uint id [[vertex_id]], constant FrostUniforms &u [[buffer(0)]]) {
+    float2 corner=float2(id&1,id>>1);
+    float2 p=mix(u.frame.xy,u.frame.zw,corner);
+    return {float4(p/u.size*2-1,0,1),p};
+  }
+  float frostDistance(float2 p,float4 rect,float radius) {
+    float2 extent=(rect.zw-rect.xy)*0.5;
+    float r=min(radius,min(extent.x,extent.y));
+    float2 q=abs(p-(rect.xy+rect.zw)*0.5)-extent+r;
+    return length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;
+  }
+  float frostNoise(float2 p) {
+    float2 cell=floor(p),f=fract(p);
+    f=f*f*(3-2*f);
+    float4 h=float4(dot(cell,float2(127.1,311.7)),dot(cell+float2(1,0),float2(127.1,311.7)),
+      dot(cell+float2(0,1),float2(127.1,311.7)),dot(cell+1,float2(127.1,311.7)));
+    h=fract(sin(h)*43758.5453);
+    return mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y);
+  }
+  fragment float4 frostFragment(FrostVertex in [[stage_in]],constant FrostUniforms &u [[buffer(0)]],
+    constant float4 *windows [[buffer(1)]]) {
+    float d=frostDistance(in.point,u.frame,u.details.x);
+    if(d>=0 || d < -26) return 0;
+    for(uint i=0;i<u.index;i++) if(frostDistance(in.point,windows[i],18)<0.8) return 0;
+    // A feathered clear pocket protects the complete traffic-light area.
+    float4 controls=float4(u.frame.x+5,u.frame.w-40,u.frame.x+97,u.frame.w-7);
+    float safe=u.details.z>0 ? smoothstep(0.0,7.0,frostDistance(in.point,controls,8)) : 1;
+    if(safe==0) return 0;
+    float2 p=in.point-u.frame.xy+float2(u.details.y*0.37,u.details.y*0.19);
+    float cloud=frostNoise(p*0.045)*0.65+frostNoise(p*0.11+13.7)*0.35;
+    float grain=frostNoise(p*0.9);
+    float depth=-d,reach=(7+17*u.amount)*(0.68+0.32*cloud);
+    float feather=1-smoothstep(reach*0.25,reach,depth);
+    float edge=smoothstep(0.0,1.2,depth);
+    // Diffuse, powdery glass: no veins, cracks or drawn outlines.
+    float body=(0.20+0.13*cloud+0.035*grain)*feather;
+    float glow=0.075*exp(-pow((depth-2.0)/3.5,2.0));
+    float alpha=min(0.38,u.amount*(body+glow)*edge*safe);
+    float3 blue=mix(float3(0.40,0.66,0.89),float3(0.80,0.91,0.99),cloud*0.65+grain*0.15);
+    return float4(blue*alpha,alpha);
+  }
+  """
+}

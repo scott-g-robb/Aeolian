@@ -61,6 +61,7 @@ final class AeolianMenuModel: ObservableObject {
   var intensityChanged: (Snowfall) -> Void = { _ in }
   var windChanged: (Double) -> Void = { _ in }
   var cloudCoverageChanged: (Double) -> Void = { _ in }
+  var temperatureChanged: (Double) -> Void = { _ in }
   var beginNewPreset: () -> Void = {}
   let library: AtmosphereLibrary
   var selectPreset: (AtmospherePreset) -> Void = { _ in }
@@ -498,6 +499,18 @@ struct AeolianMenuView: View {
           Slider(value: Binding(get: { Preferences.manualWindSpeed }, set: { model.windChanged($0.rounded()) }), in: 0...100).accessibilityLabel("Wind speed").accessibilityValue(Preferences.displayUnits.wind(Preferences.manualWindSpeed))
           HStack { Text("Cloud coverage"); Spacer(); Text("\(Int((Preferences.manualScene.manualCloudCover ?? 0) * 100))%").monospacedDigit().foregroundStyle(.secondary) }.font(.system(size: 11))
           Slider(value: Binding(get: { Double(Preferences.manualScene.manualCloudCover ?? 0) * 100 }, set: { model.cloudCoverageChanged($0.rounded()) }), in: 0...100).accessibilityLabel("Cloud coverage")
+          VStack(spacing: 6) {
+            HStack { Text("Temperature"); Spacer(); Text(SurfaceTemperature.caption(Preferences.manualTemperature)).monospacedDigit().foregroundStyle(.secondary) }.font(.system(size: 11))
+            TemperatureSlider(value: Binding(get: { Preferences.manualTemperature }, set: { model.temperatureChanged($0) }),
+              range: Preferences.manualScene.temperatureRange)
+            HStack {
+              Label("Frosted", systemImage: "snowflake").foregroundStyle(.blue)
+              Spacer()
+              Text("Neutral").foregroundStyle(.secondary)
+              Spacer()
+              Label("Heat", systemImage: "sun.max").foregroundStyle(Preferences.manualScene.permitsHeat ? .orange : .secondary)
+            }.font(.system(size: 9))
+          }
         }.padding(15).background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 17))
       }
       if let clear = model.manual?.items.first(where: { $0.title == "Clear Scene" }) { command(clear, symbol: "wind") }

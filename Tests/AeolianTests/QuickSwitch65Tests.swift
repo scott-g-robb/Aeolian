@@ -38,7 +38,7 @@ final class QuickSwitch65Tests: XCTestCase {
   }
   @MainActor private func savePreferences() -> () -> Void {
     let defaults = UserDefaults.standard
-    let keys = ["liveWeather", "weatherEffect", "seasonalDrift", "wildlifeEffect", "manualWindSpeed", "manualCloudCoverage", "snowfall", "autumn", "atmospherePresets1", "atmosphereDraftName", "atmosphereNameSequence", "selectedAtmosphereID"]
+    let keys = ["liveWeather", "weatherEffect", "seasonalDrift", "wildlifeEffect", "manualWindSpeed", "manualCloudCoverage", "manualTemperature", "snowfall", "autumn", "atmospherePresets1", "atmosphereDraftName", "atmosphereNameSequence", "selectedAtmosphereID"]
     let values = keys.map { defaults.object(forKey: $0) }
     for key in keys { defaults.removeObject(forKey: key) }
     Preferences.liveWeather = false; Preferences.manualScene = WeatherScene(primary: .none)

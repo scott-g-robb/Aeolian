@@ -190,11 +190,11 @@ final class WindowTracker {
     let vanished = Set(previous.map(\.id)).subtracting(surfaces.map(\.id))
     previous = surfaces
     lastChange = now
-    let away = offscreen(among: vanished)
-    // Windows carried off the screen by a sliding Space or shrunk by Mission Control are still listed,
-    // but their snow should wait for them too.
+    let away = exposing ? (parked: Set<CGWindowID>(), elsewhere: Set<CGWindowID>()) : offscreen(among: vanished)
+    // A Space carries its deposits out of view. Exposé instead removes their
+    // support: let visible material fall, rather than hiding and restoring it.
     var elsewhere =
-      sliding || exposing ? away.elsewhere.union(vanished.subtracting(away.parked)) : away.elsewhere
+      sliding && !exposing ? away.elsewhere.union(vanished.subtracting(away.parked)) : away.elsewhere
     // The Dock stays behind as a full-screen app's Space slides in, and its snow falls.
     if let dock = sinkingDock { elsewhere.remove(dock) }
     let shown =
@@ -648,7 +648,10 @@ final class WindowTracker {
       let frame = CGRect(
         x: bounds.minX - screen.minX, y: screen.maxY - bounds.maxY, width: bounds.width,
         height: bounds.height)
-      let roomAbove = bounds.minY - screen.minY >= menuBarHeight + 6 && frame.maxY < screen.height
+      // Keep the supporting edge through zoom/maximize and top-edge resizes.
+      // The renderer's menu-bar scissor clips it naturally as it moves out of
+      // view; removing the surface here used to park then resurrect its leaves.
+      let roomAbove = layer == 0 || (bounds.minY - screen.minY >= menuBarHeight + 6 && frame.maxY < screen.height)
       let onScreen = frame.maxX > 0 && frame.minX < screen.width && frame.maxY > 0
       let fills = fillsScreen(bounds)
 
@@ -656,7 +659,7 @@ final class WindowTracker {
       if layer == 0 && !fading && id != 0 { frames[id] = frame }
       let coverOnly = coverOnlyOwners.contains(owner) && !shelf
       if layer < Int(CGWindowLevelForKey(.popUpMenuWindow)),
-        roomAbove && onScreen && !fills && !coverOnly && !fading && bounds.width >= 80
+        roomAbove && onScreen && (layer == 0 || !fills) && !coverOnly && !fading && bounds.width >= 80
         && bounds.height >= 40, id != 0,
         shelf || !isCard(id, bounds, into: &checked)
       {

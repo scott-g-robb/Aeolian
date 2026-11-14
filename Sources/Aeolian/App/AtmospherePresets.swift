@@ -9,24 +9,28 @@ struct AtmospherePreset: Codable, Equatable, Identifiable {
   var intensity: Int
   var wind: Double
   var cloudCoverage: Double = 0
+  var temperature: Double = 0
 
   var scene: WeatherScene {
     var scene = WeatherScene(primary: weather, stacked: drift, wildlife: wildlife)
     scene.manualCloudCover = Float(cloudCoverage / 100); scene.clouds = Float(cloudCoverage / 100)
+    scene.manualTemperature = Float(SurfaceTemperature.clamp(temperature, for: weather))
     return scene
   }
-  var icon: WeatherEffect { weather != .none ? weather : drift ?? wildlife ?? .none }
+  var icon: WeatherEffect { weather != .none ? weather : drift ?? wildlife ?? (temperature < 0 ? .snow : temperature > 0 ? .sunlight : .none) }
   var isValid: Bool {
     icon != .none && !weather.isStacked && (drift == nil || WeatherEffect.seasonal.contains(drift!))
       && (wildlife == nil || WeatherEffect.wildlife.contains(wildlife!))
       && Snowfall(rawValue: intensity) != nil && wind.isFinite && (0...100).contains(wind)
       && cloudCoverage.isFinite && (0...100).contains(cloudCoverage)
+      && temperature.isFinite && (-1...1).contains(temperature)
   }
   static func current(name: String, id: UUID? = nil) -> Self {
     Self(id: id ?? UUID(), name: name, weather: Preferences.manualScene.primary,
       drift: Preferences.manualScene.stacked, wildlife: Preferences.manualScene.wildlife,
       intensity: Preferences.snowfall.rawValue, wind: Preferences.manualWindSpeed,
-      cloudCoverage: (Double(Preferences.manualScene.manualCloudCover ?? 0) * 100).rounded())
+      cloudCoverage: (Double(Preferences.manualScene.manualCloudCover ?? 0) * 100).rounded(),
+      temperature: Preferences.manualTemperature)
   }
 }
 
@@ -56,6 +60,7 @@ final class AtmosphereLibrary {
     var seen = Set<UUID>()
     return records.prefix(200).compactMap { record in
       var record = record
+      if record["temperature"] == nil { record["temperature"] = 0 }
       if record["cloudCoverage"] == nil {
         record["cloudCoverage"] = (record["weather"] as? String).flatMap(WeatherEffect.init(rawValue:))?.defaultCloudCoverage ?? 0
       }
@@ -63,12 +68,14 @@ final class AtmosphereLibrary {
         var preset = try? JSONDecoder().decode(AtmospherePreset.self, from: data),
         preset.isValid, seen.insert(preset.id).inserted else { return nil }
       preset.name = Self.cleanName(preset.name)
+      preset.temperature = SurfaceTemperature.clamp(preset.temperature, for: preset.weather)
       return preset
     }
   }
   func save(_ preset: AtmospherePreset) {
     guard preset.isValid else { return }
     var preset = preset; preset.name = Self.cleanName(preset.name)
+    preset.temperature = SurfaceTemperature.clamp(preset.temperature, for: preset.weather)
     var items = presets
     if defaults.integer(forKey: "atmosphereNameSequence") == 0 {
       defaults.set(1, forKey: "atmosphereNameSequence")

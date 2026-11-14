@@ -25,6 +25,13 @@ final class WindowReflectionTests: XCTestCase {
     reflection.fogBloomEnabled = false
     reflection.fogBloomEnabled = true
     XCTAssertFalse(reflection.stoppedByUser)
+    reflection.captureStopped(
+      with: NSError(domain: SCStreamErrorDomain, code: SCStreamError.userStopped.rawValue))
+    reflection.heatRefractionEnabled = true
+    XCTAssertTrue(reflection.stoppedByUser,"An unchanged heat setting must not undo Stop Sharing")
+    reflection.heatRefractionEnabled = false
+    reflection.heatRefractionEnabled = true
+    XCTAssertFalse(reflection.stoppedByUser,"Explicitly enabling heat refraction permits capture")
     reflection.enabled = true
     XCTAssertFalse(
       reflection.stoppedByUser, "Selecting a reflection source explicitly allows capture again")

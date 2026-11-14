@@ -13,7 +13,7 @@ final class AppStoreMediaTests: XCTestCase {
     }
     _=NSApplication.shared
     let defaults=UserDefaults.standard
-    let keys=["liveWeather","weatherEffect","seasonalDrift","wildlifeEffect","manualCloudCoverage","weatherUnits","temperatureUnits","windUnits","rainfallUnits","visibilityUnits"]
+    let keys=["liveWeather","weatherEffect","seasonalDrift","wildlifeEffect","manualCloudCoverage", "manualTemperature","weatherUnits","temperatureUnits","windUnits","rainfallUnits","visibilityUnits"]
     let saved=keys.map{defaults.object(forKey:$0)}
     defer {for (key,value) in zip(keys,saved) {if let value {defaults.set(value,forKey:key)}else{defaults.removeObject(forKey:key)}}}
     let directory=URL(fileURLWithPath:output);try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)

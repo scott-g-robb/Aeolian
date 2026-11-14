@@ -120,8 +120,11 @@ final class SnowSimulation {
     didSet { updateTarget() }
   }
   private(set) var retiring = false
+  private(set) var emitting = true
+  func stopEmission() { emitting = false }
   private(set) var retirementRate: Float = 1
   func retire() {
+    emitting = false
     retiring = true
     retirementRate = 3
     snowfall = .off
@@ -135,6 +138,7 @@ final class SnowSimulation {
     }
   }
   func resume() {
+    emitting = true
     retiring = false
     retirementRate = 1
     for i in flakes.indices { flakes[i].retirementLife = .greatestFiniteMagnitude }
@@ -297,7 +301,7 @@ final class SnowSimulation {
   var hasSnow: Bool { surfaceDrift.count > 0 || !lying.isEmpty || layers.contains { $0.top > 0.5 } }
   /// Nothing falls, lies or waits for its window, and nothing will until the snow is stirred.
   var isEmpty: Bool {
-    snowfall == .off && surfaceDrift.count == 0 && flakes.isEmpty && grains.isEmpty && motes.isEmpty
+    (snowfall == .off || !emitting) && surfaceDrift.count == 0 && flakes.isEmpty && grains.isEmpty && motes.isEmpty
       && gust == nil && dormant.isEmpty
       && parking.isEmpty && lying.isEmpty && nextAutumn == nil
       && !layers.contains { $0.top > 0 }
@@ -386,33 +390,51 @@ final class SnowSimulation {
     return changed
   }
 
+  private(set) var groundSpriteCount = 0
+  private(set) var groundSpriteTop: Float = 0
+
   func writeSprites(into buffer: UnsafeMutablePointer<Sprite>, capacity: Int) -> Int {
     var count = 0
-    for sprite in surfaceDrift.sprites where count < capacity {
-      buffer[count] = sprite
-      count += 1
-    }
+    groundSpriteCount = 0
+    groundSpriteTop = 0
     let shown = Set(layers.map(ObjectIdentifier.init))
-    for leaf in lying where count < capacity && shown.contains(ObjectIdentifier(leaf.layer)) {
-      let layer = leaf.layer
-      let ease = 1 - pow(1 - leaf.settled, 3)
-      let x = layer.heapX + leaf.x - leaf.slide * (1 - ease)
-      guard let i = layer.index(at: x), layer.visible[i] else { continue }
-      let target = restingTurn(of: leaf, on: layer, at: i)
-      // Sliding over to where it comes to rest, it skims the ground until it rides up onto the leaves there.
-      let rest = leaf.settled < 1 ? min(layer.surface(i) - layer.base.y, leaf.rest) : leaf.rest
-      // The heap's mass shows `leafCover` below its surface: the leaf lies on what shows, or on the bare window.
-      let sink = min(leafCover, max(0, rest - layer.bed[i]))
-      buffer[count] = Sprite(
-        position: SIMD2(x, layer.base.y + rest + leaf.size * 0.2 - sink),
-        size: leaf.size,
-        alpha: leaf.fade,
-        soft: 0,
-        leaf: leaf.seed,
-        turn: leaf.fromTurn + (target - leaf.fromTurn) * ease,
-        flip: leaf.fromFlip + ((leaf.fromFlip < 0 ? -0.7 : 0.7) - leaf.fromFlip) * ease
-      )
-      count += 1
+    // Every settled or floating Dock/desktop sprite shares the same native
+    // layer as its bed. Previously only floating leaves did: lying leaves and
+    // their piles could end up on opposite sides of a maximized window.
+    for belowDock in [true, false] {
+      for (index, sprite) in surfaceDrift.sprites.enumerated()
+      where count < capacity && (index < surfaceDrift.groundCount) == belowDock {
+        buffer[count] = sprite
+        count += 1
+      }
+      for leaf in lying where count < capacity && shown.contains(ObjectIdentifier(leaf.layer))
+        && ((leaf.layer === ground || leaf.layer.isDock) == belowDock) {
+        let layer = leaf.layer
+        let ease = 1 - pow(1 - leaf.settled, 3)
+        let x = layer.heapX + leaf.x - leaf.slide * (1 - ease)
+        guard let i = layer.index(at: x), layer.visible[i] else { continue }
+        let target = restingTurn(of: leaf, on: layer, at: i)
+        // Sliding over to where it comes to rest, it skims the ground until it rides up onto the leaves there.
+        let rest = leaf.settled < 1 ? min(layer.surface(i) - layer.base.y, leaf.rest) : leaf.rest
+        // The heap's mass shows `leafCover` below its surface: the leaf lies on what shows, or on the bare window.
+        let sink = min(leafCover, max(0, rest - layer.bed[i]))
+        buffer[count] = Sprite(
+          position: SIMD2(x, layer.base.y + rest + leaf.size * 0.2 - sink),
+          size: leaf.size,
+          alpha: leaf.fade,
+          soft: 0,
+          leaf: leaf.seed,
+          turn: leaf.fromTurn + (target - leaf.fromTurn) * ease,
+          flip: leaf.fromFlip + ((leaf.fromFlip < 0 ? -0.7 : 0.7) - leaf.fromFlip) * ease
+        )
+        count += 1
+      }
+      if belowDock {
+        groundSpriteCount = count
+        for i in 0..<count {
+          groundSpriteTop = max(groundSpriteTop, buffer[i].position.y + buffer[i].size)
+        }
+      }
     }
     for flake in flakes where count < capacity {
       buffer[count] = Sprite(
@@ -496,7 +518,7 @@ final class SnowSimulation {
           top: layer.top,
           bottom: -layer.bedDepth,
           occluders: layer.occluders,
-          isDock: layer.isDock,
+          isDock: layer === ground || layer.isDock,
           drift: layer.drift
         ))
       offset += 2 * layer.count
@@ -1439,8 +1461,13 @@ final class SnowSimulation {
   }
 
   private func recycle(_ i: Int) {
-    if flakes.count <= targetFlakes && !holding {
-      flakes[i] = makeFlake(y: height + random.range(4, 40))
+    if emitting && flakes.count <= targetFlakes && !holding {
+      // A high ledge must not turn this fixed particle budget into a rapid
+      // landing/rebirth loop. Let the replacement travel the skipped distance
+      // off screen first. Each intercepted column therefore keeps its ordinary
+      // supply rate, whether one window or several occupy the screen's top.
+      let skippedFall = min(height, max(0, flakes[i].position.y))
+      flakes[i] = makeFlake(y: height + skippedFall + random.range(4, 40))
     } else {
       removeFlake(i)
     }
@@ -1453,7 +1480,7 @@ final class SnowSimulation {
 
   /// No new snow falls until the gust has carried off the last flake, then the snowfall starts again from the top.
   private func spawnFlakes() {
-    guard flakes.count < targetFlakes, !holding else { return }
+    guard emitting, flakes.count < targetFlakes, !holding else { return }
     for _ in flakes.count..<targetFlakes {
       flakes.append(makeFlake(y: height + random.range(0, height * 0.8)))
     }

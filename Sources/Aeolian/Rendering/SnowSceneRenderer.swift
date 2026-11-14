@@ -15,9 +15,11 @@ final class SnowSceneRenderer {
   private var slot = 0
   private var frameIndex = 0
   private var groundPiles: [PileLayer] = []
+  private var preparedPiles: [PileLayer] = []
+  private var preparedSpriteCount = 0
   private var frameUniforms = Uniforms(viewSize: .zero, scale: 1, time: 0, columnWidth: 1)
   var groundTop: Float {
-    max(simulation.surfaceDrift.groundTop, groundPiles.map { $0.origin.y + $0.top + 2 }.max() ?? 0)
+    max(simulation.groundSpriteTop, groundPiles.map { $0.origin.y + $0.top + 2 }.max() ?? 0)
   }
 
   init(
@@ -55,7 +57,7 @@ final class SnowSceneRenderer {
   func encode(
     with encoder: MTLRenderCommandEncoder,
     ambient: (light: SIMD3<Float>, shadowTint: SIMD4<Float>, rim: SIMD4<Float>),
-    scale: Float, time: Float, includeGround: Bool = true
+    scale: Float, time: Float, includeGround: Bool = true, drawContent: Bool = true
   ) {
     reserve(sprites: simulation.spriteCount, columns: simulation.columnCount)
     guard spriteBuffers.count == framesInFlight, heightBuffers.count == framesInFlight else {
@@ -88,17 +90,26 @@ final class SnowSceneRenderer {
     uniforms.autumn = simulation.autumn ? simulation.botanicalStyle : 0
     frameUniforms = uniforms
     groundPiles = piles.filter(\.isDock)
+    preparedPiles = piles
+    preparedSpriteCount = sprites
     frameIndex = index
-    let uniformsLength = MemoryLayout<Uniforms>.stride
+    if drawContent { encodePrepared(with: encoder, includeGround: includeGround) }
+  }
 
-    drawPiles(piles.filter { !$0.isDock }, with: encoder, uniforms: uniforms, heights: heightBuffer)
-    let start = includeGround ? 0 : simulation.surfaceDrift.groundCount
-    if sprites > start {
+  /// The same uploaded frame can be placed behind native windows without
+  /// stepping physics, repacking sprites or advancing the buffer ring twice.
+  func encodePrepared(with encoder: MTLRenderCommandEncoder, includeGround: Bool = false) {
+    guard spriteBuffers.count == framesInFlight, heightBuffers.count == framesInFlight else { return }
+    var uniforms = frameUniforms
+    let uniformsLength = MemoryLayout<Uniforms>.stride
+    drawPiles(preparedPiles.filter { includeGround || !$0.isDock }, with: encoder, uniforms: uniforms, heights: heightBuffers[frameIndex])
+    let start = includeGround ? 0 : simulation.groundSpriteCount
+    if preparedSpriteCount > start {
       encoder.setRenderPipelineState(spritePipeline)
-      encoder.setVertexBuffer(spriteBuffer, offset: 0, index: 0)
+      encoder.setVertexBuffer(spriteBuffers[frameIndex], offset: 0, index: 0)
       encoder.setVertexBytes(&uniforms, length: uniformsLength, index: 1)
       encoder.setFragmentBytes(&uniforms, length: uniformsLength, index: 1)
-      encoder.drawPrimitives(type: .point, vertexStart: start, vertexCount: sprites - start)
+      encoder.drawPrimitives(type: .point, vertexStart: start, vertexCount: preparedSpriteCount - start)
     }
 
   }
@@ -109,13 +120,13 @@ final class SnowSceneRenderer {
     u.viewSize.y = height
     u.scale = scale
     drawPiles(groundPiles, with: encoder, uniforms: u, heights: heightBuffers[frameIndex])
-    if simulation.surfaceDrift.groundCount > 0 {
+    if simulation.groundSpriteCount > 0 {
       encoder.setRenderPipelineState(spritePipeline)
       encoder.setVertexBuffer(spriteBuffers[frameIndex], offset: 0, index: 0)
       encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
       encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
       encoder.drawPrimitives(
-        type: .point, vertexStart: 0, vertexCount: simulation.surfaceDrift.groundCount)
+        type: .point, vertexStart: 0, vertexCount: simulation.groundSpriteCount)
     }
   }
 
@@ -123,6 +134,7 @@ final class SnowSceneRenderer {
     spriteBuffers.removeAll()
     heightBuffers.removeAll()
     groundPiles.removeAll()
+    preparedPiles.removeAll(); preparedSpriteCount = 0
     spriteCapacity = 0
     heightCapacity = 0
   }

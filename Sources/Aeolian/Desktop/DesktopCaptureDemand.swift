@@ -3,9 +3,12 @@ struct DesktopCaptureDemand {
   let live: Bool
   let snapshots: Bool
   let bloom: Bool
-  init(water: Bool, fog: Bool, reflectionsEnabled: Bool, liveReflections: Bool, bloomEnabled: Bool) {
+  let refraction: Bool
+  init(water: Bool, fog: Bool, reflectionsEnabled: Bool, liveReflections: Bool, bloomEnabled: Bool,
+    heat: Bool = false, refractionEnabled: Bool = true) {
     bloom = fog && bloomEnabled
+    refraction = heat && refractionEnabled
     snapshots = water && reflectionsEnabled && !liveReflections
-    live = bloom || (water && reflectionsEnabled && liveReflections)
+    live = bloom || refraction || (water && reflectionsEnabled && liveReflections)
   }
 }

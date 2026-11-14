@@ -116,6 +116,7 @@ final class WindowReflections {
   private(set) var unavailable = false
   var maximumWidth: CGFloat = 1280
   var texture: MTLTexture? { target }
+  var hasDesktopImage: Bool { desktop != nil }
 
   init(
     device: MTLDevice, displayID: CGDirectDisplayID? = nil,

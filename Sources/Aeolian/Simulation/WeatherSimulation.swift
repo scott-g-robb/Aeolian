@@ -444,6 +444,9 @@ final class WeatherSimulation {
   private var clearingUntil: Double = -1
   private var primed = false
   private(set) var retiring = false
+  private(set) var emitting = true
+  func stopEmission() { retirementIntensity = intensity; emitting = false }
+  func startAtScreenTop() { primed = true }
   private(set) var retirementRate: Float = 1
   private var retirementAt: Double = 0
   static let waterDryingDuration: Float = 8
@@ -453,12 +456,14 @@ final class WeatherSimulation {
   func retire() {
     guard !retiring else { return }
     retiring = true
+    emitting = false
     retirementRate = 3
     retirementAt = elapsed
     retirementIntensity = intensity
     intensity = .off
   }
   func resume() {
+    emitting = true
     retiring = false
     retirementRate = 1
     intensity = retirementIntensity
@@ -481,7 +486,7 @@ final class WeatherSimulation {
       $0.top > 0.01 || $0.detached > 0.001 || $0.outflow.left + $0.outflow.right > 0.02
     })
       && !banks.contains { $0.amount > 0.01 }
-      && (intensity == .off || (effect == .none && scene.clouds == 0 && scene.sunlight == 0))
+      && (intensity == .off || !emitting || (effect == .none && scene.clouds == 0 && scene.sunlight == 0))
   }
   var hasContent: Bool {
     !decorations.isEmpty || particleCount > 0 || (ownsWater && water.contains { $0.volume > 0.01 })
@@ -725,7 +730,7 @@ final class WeatherSimulation {
       case .butterflies: 0.18
       default: 0
       }
-    if !retiring, !clearing, !primed, multiplier > 0, rate > 0, rainArea > 0.001 {
+    if emitting, !retiring, !clearing, !primed, multiplier > 0, rate > 0, rainArea > 0.001 {
       primed = true
       let prefill: Float = effect.hasWater || effect == .hail ? 0.65 : effect == .fireflies ? 6 : 8
       let count = min(
@@ -735,7 +740,7 @@ final class WeatherSimulation {
           Int(rate * area * multiplier * density * layerStrength * prefill * rainArea)))
       for _ in 0..<count { append(makeParticle(initial: true)) }
     }
-    if !retiring && !clearing {
+    if emitting && !retiring && !clearing {
       emitted += rate * area * multiplier * density * layerStrength * slow * dt * rainArea
       let count = min(40, Int(emitted))
       emitted -= Float(count)
@@ -973,7 +978,7 @@ final class WeatherSimulation {
     for i in bolts.indices { bolts[i].life.x += dt * retirementRate }
     bolts.removeAll { $0.life.x > $0.life.y }
     flash = max(0, flash - dt * 5)
-    if effect == .lightning && multiplier > 0 && !retiring && !clearing && !reducedMotion
+    if effect == .lightning && emitting && multiplier > 0 && !retiring && !clearing && !reducedMotion
       && elapsed >= nextStrike
     {
       nextStrike = elapsed + Double(range(7, 17))

@@ -173,6 +173,7 @@ final class SetupAndFog56Tests: XCTestCase {
   @MainActor func testSetupButtonsDriveTheGuideAndTheMenuCompletesItExactlyOnce() throws {
     let controller=WelcomeController()
     controller.appIcon=appIcon
+    defer { controller.menuOpened() }
     var completed=0,requests=0
     controller.finished={_ in completed+=1}
     controller.permissions={[
@@ -183,7 +184,7 @@ final class SetupAndFog56Tests: XCTestCase {
     controller.show()
     func wait(_ seconds:Double) {RunLoop.main.run(until:Date().addingTimeInterval(seconds))}
     func page() throws -> SetupPageView {
-      try XCTUnwrap(NSApp.windows.compactMap{$0.contentView as? SetupPageView}.first)
+      try XCTUnwrap(NSApp.windows.compactMap{$0.isVisible ? $0.contentView as? SetupPageView : nil}.first)
     }
     wait(0.4)
     controller.menuOpened();XCTAssertEqual(completed,0)
@@ -196,7 +197,7 @@ final class SetupAndFog56Tests: XCTestCase {
     try page().next.performClick(nil);wait(0.35)
     try page().next.performClick(nil);wait(0.35)
     XCTAssertEqual(controller.progress.page,.customisation)
-    try page().next.performClick(nil);wait(0.45)
+    try page().next.performClick(nil);wait(SetupDepartureView.arrivalTime+0.4)
     XCTAssertEqual(controller.progress.page,.menuBar)
     let guide=try XCTUnwrap(NSApp.windows.first{$0.contentView is MenuBarGuideView && $0.isVisible})
     XCTAssertTrue(guide.ignoresMouseEvents)

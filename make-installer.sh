@@ -7,7 +7,7 @@ mkdir -p dist
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/Aeolian.app/Contents/Info.plist)
 image="dist/Aeolian-$version.dmg"
 tools=.build/dmg-tools
-if [[ ! -x "$tools/bin/dmgbuild" ]]; then
+if [[ ! -x "$tools/bin/python" ]] || ! "$tools/bin/python" -c 'import dmgbuild' >/dev/null 2>&1; then
     python3 -m venv "$tools"
     "$tools/bin/python" -m pip install --quiet -r scripts/dmg-requirements.txt
 fi
@@ -15,7 +15,9 @@ swift scripts/make-dmg-background.swift build/dmg-artwork
 tiffutil -cathidpicheck build/dmg-artwork/background.png build/dmg-artwork/background@2x.png \
     -out build/dmg-artwork/background.tiff >/dev/null
 rm -f "$image"
-"$tools/bin/dmgbuild" -s scripts/dmg-settings.py \
+# Module invocation survives moving/renaming the checkout: a virtualenv's
+# generated console launcher retains its original absolute interpreter path.
+"$tools/bin/python" -m dmgbuild -s scripts/dmg-settings.py \
     -D app="$PWD/build/Aeolian.app" -D background="$PWD/build/dmg-artwork/background.tiff" \
     "Aeolian $version" "$image"
 hdiutil verify "$image"

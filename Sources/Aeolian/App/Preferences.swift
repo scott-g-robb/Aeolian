@@ -127,6 +127,10 @@ enum Preferences {
     get { max(0, min(100, defaults.double(forKey: "manualCloudCoverage"))) }
     set { defaults.set(max(0, min(100, newValue)), forKey: "manualCloudCoverage") }
   }
+  static var manualTemperature: Double {
+    get { SurfaceTemperature.clamp(defaults.double(forKey: "manualTemperature"), for: effect) }
+    set { defaults.set(SurfaceTemperature.clamp(newValue, for: effect), forKey: "manualTemperature") }
+  }
 
   static var snowOnWindows: Bool {
     get { defaults.bool(forKey: snowOnWindowsKey) }
@@ -151,6 +155,10 @@ enum Preferences {
   static var fogBloom: Bool {
     get { defaults.object(forKey: "fogBloom") == nil || defaults.bool(forKey: "fogBloom") }
     set { defaults.set(newValue, forKey: "fogBloom") }
+  }
+  static var heatRefraction: Bool {
+    get { defaults.object(forKey: "heatRefraction") == nil || defaults.bool(forKey: "heatRefraction") }
+    set { defaults.set(newValue, forKey: "heatRefraction") }
   }
   static var automaticUpdates: Bool {
     get { defaults.bool(forKey: "automaticUpdates") }
@@ -260,12 +268,14 @@ extension Preferences {
       var scene = WeatherScene(primary: effect, stacked: seasonalDrift, wildlife: wildlifeEffect)
       let cover = defaults.object(forKey: "manualCloudCoverage") == nil ? effect.defaultCloudCoverage : manualCloudCoverage
       scene.manualCloudCover = Float(cover / 100); scene.clouds = Float(cover / 100)
+      scene.manualTemperature = Float(manualTemperature)
       return scene
     }
     set {
       effect = newValue.primary
       seasonalDrift = newValue.stacked
       wildlifeEffect = newValue.wildlife
+      manualTemperature = Double(newValue.manualTemperature)
       manualCloudCoverage = newValue.manualCloudCover.map { (Double($0) * 100).rounded() } ?? newValue.primary.defaultCloudCoverage
     }
   }

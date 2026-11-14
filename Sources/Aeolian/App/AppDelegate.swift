@@ -45,6 +45,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var screenReflectionsToggle: NSMenuItem!
   private var fogBloomItem: NSMenuItem!
   private var fogPermissionItem: NSMenuItem!
+  private var heatRefractionItem: NSMenuItem!
+  private var heatPermissionItem: NSMenuItem!
   private let updater: AppUpdater
   private let updateBadge = UpdateBadgeView(frame: .zero)
   private var updateItem: NSMenuItem!
@@ -232,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         symbol: "location", action: location == .notDetermined ? "Allow" : "Settings…",
         granted: location == .authorized || location == .authorizedAlways),
       SetupPermission(kind: .screen, title: "Screenshot Access",
-        detail: "Occasional screenshots for water reflections and fog glow. macOS manages this in Screen & System Audio Recording. No video or audio is recorded.",
+        detail: "Cached screenshots for water reflections, fog glow and heat refraction. macOS manages this in Screen & System Audio Recording. No video or audio is recorded.",
         symbol: "rectangle.on.rectangle", action: "Allow", granted: ScreenshotAccess.shared.isGranted),
       SetupPermission(kind: .login, title: "Open at Login · Optional",
         detail: "A little atmosphere, ready whenever you sign in.", symbol: "arrow.right.circle",
@@ -257,7 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case .screen:
       if !ScreenshotAccess.shared.isGranted && !CGRequestScreenCaptureAccess() { openScreenRecordingSettings() }
       else { ScreenshotAccess.shared.recheck() }
-      screens.forEach { $0.setReflections(Preferences.screenReflections); $0.setFogBloom(Preferences.fogBloom) }
+      screens.forEach { $0.setReflections(Preferences.screenReflections); $0.setFogBloom(Preferences.fogBloom); $0.setHeatRefraction(Preferences.heatRefraction) }
     case .login:
       if SMAppService.mainApp.status == .requiresApproval { openLoginSettings() }
       else {
@@ -413,6 +415,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     fogBloomItem = add("Fog Bloom", #selector(toggleFogBloom), to: settings)
     fogBloomItem.toolTip = "Scatter the colours of windows, desktop icons and effects through visible fog. Uses occasional screenshots."
     fogPermissionItem = add("Allow Fog Bloom…", #selector(allowFogBloom), to: settings)
+    heatRefractionItem = add("Heat Refraction", #selector(toggleHeatRefraction), to: settings)
+    heatRefractionItem.toolTip = "Gently distort the background above hot surfaces. Uses cached screenshots only while heat mirages are visible."
+    heatPermissionItem = add("Allow Heat Refraction…", #selector(allowHeatRefraction), to: settings)
     waterReflectionMenuItem = settings.addItem(
       withTitle: "Water Reflection Source", action: nil, keyEquivalent: "")
     waterReflectionMenuItem.submenu = reflections
@@ -420,7 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     settings.addItem(.separator())
     behindWindowsItem = add("Always Behind Windows", #selector(toggleBehindWindows), to: settings)
     behindWindowsItem.toolTip =
-      "Top-edge windows cover their own particles. At 70% screen coverage, all effects move behind windows."
+      "Keep all weather behind application windows. Otherwise, foreground effects keep their depth as windows move, zoom or restore."
     fullScreenItem = add("Show over Full Screen", #selector(toggleFullScreen), to: settings)
     screenshotsItem = add("Include in Screenshots", #selector(toggleScreenshots), to: settings)
     settings.addItem(.separator())
@@ -479,11 +484,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     controller.model.invoke = { [weak self] item in
       guard let self, item.isEnabled, let action = item.action else { return }
       let keepsOpen = ["chooseLiveWeather", "chooseMode:", "chooseWeatherSource:", "refreshWeather",
-        "toggleAccumulate", "toggleMeltSnow", "toggleSnowOnWindows", "clearSnow", "toggleFogBloom",
+        "toggleAccumulate", "toggleMeltSnow", "toggleSnowOnWindows", "clearSnow", "toggleFogBloom", "toggleHeatRefraction",
         "toggleScreenReflections", "toggleBehindWindows", "toggleFullScreen", "toggleScreenshots",
         "toggleOpenAtLogin", "toggleAutomaticUpdates", "chooseWeatherUnits:", "chooseMenuBarStyle:", "selectWallpaperReflections",
         "selectSnapshotReflections", "selectLiveReflections"].contains(NSStringFromSelector(action))
-      let permissionAction = ["toggleFogBloom", "toggleScreenReflections", "selectSnapshotReflections", "selectLiveReflections"].contains(NSStringFromSelector(action)) && !ScreenshotAccess.shared.isGranted
+      let permissionAction = ["toggleFogBloom", "toggleHeatRefraction", "toggleScreenReflections", "selectSnapshotReflections", "selectLiveReflections"].contains(NSStringFromSelector(action)) && !ScreenshotAccess.shared.isGranted
       let locationAction = NSStringFromSelector(action) == "chooseLiveWeather" && !Preferences.liveWeather && weather.locationAuthorization == .notDetermined
       if !keepsOpen || permissionAction || locationAction { self.customMenu?.close() }
       NSApp.sendAction(action, to: item.target, from: item)
@@ -495,6 +500,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     controller.model.cloudCoverageChanged = { [weak self] cover in
       guard let self, !setupPending, !Preferences.liveWeather else { return }
       Preferences.manualCloudCoverage = cover
+      applyWeather()
+    }
+    controller.model.temperatureChanged = { [weak self] value in
+      guard let self, !setupPending, !Preferences.liveWeather else { return }
+      Preferences.manualTemperature = value
       applyWeather()
     }
     controller.model.windChanged = { [weak self] speed in
@@ -624,6 +634,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     screenReflectionsToggle.state = Preferences.screenReflections ? .on : .off
     fogBloomItem.state = Preferences.fogBloom ? .on : .off
     fogPermissionItem.isHidden = !Preferences.fogBloom || ScreenshotAccess.shared.isGranted
+    heatRefractionItem.state = Preferences.heatRefraction ? .on : .off
+    heatPermissionItem.isHidden = !Preferences.heatRefraction || ScreenshotAccess.shared.isGranted
     refreshPermissions()
     accumulateItem.title =
       effect.hasBanks
@@ -736,6 +748,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let cover = selection.primary == .none ? 0 : effect.defaultCloudCoverage
       selection.manualCloudCover = Float(cover / 100); selection.clouds = Float(cover / 100)
     }
+    let activated = selection.primary == effect || selection.stacked == effect || selection.wildlife == effect
+    if activated && (!effect.isStacked || selection.primary == .none) {
+      selection.manualTemperature = Float(SurfaceTemperature.suggested(for: effect))
+    } else if !activated && selection.primary == .none {
+      selection.manualTemperature = Float(SurfaceTemperature.suggested(for: selection.stacked ?? selection.wildlife ?? .none))
+    }
+    selection.manualTemperature = Float(SurfaceTemperature.clamp(Double(selection.manualTemperature), for: selection.primary))
     Preferences.manualScene = selection
     Preferences.liveWeather = false
     weather.setEnabled(false)
@@ -819,7 +838,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let active = screens.contains { $0.isCapturingReflections }
     let stopped = screens.contains { $0.reflectionsStoppedByUser }
     let screen = PermissionPresentation.screen(
-      granted: granted, enabled: Preferences.screenReflections || Preferences.fogBloom, active: active, stopped: stopped)
+      granted: granted, enabled: Preferences.screenReflections || Preferences.fogBloom || Preferences.heatRefraction, active: active, stopped: stopped)
     let location = PermissionPresentation.location(
       status: weather.locationAuthorization, enabled: weather.enabled, locating: weather.isLocating,
       paused: weather.isSuspended)
@@ -874,6 +893,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   @objc private func allowFogBloom() {
     requestSetupPermission(.screen)
     screens.forEach { $0.setFogBloom(Preferences.fogBloom) }
+  }
+  @objc private func toggleHeatRefraction() {
+    Preferences.heatRefraction.toggle()
+    if Preferences.heatRefraction && !ScreenshotAccess.shared.isGranted { requestSetupPermission(.screen) }
+    screens.forEach { $0.setHeatRefraction(Preferences.heatRefraction) }
+    refreshCustomMenu()
+  }
+  @objc private func allowHeatRefraction() {
+    requestSetupPermission(.screen)
+    screens.forEach { $0.setHeatRefraction(Preferences.heatRefraction) }
   }
 
   @objc private func toggleScreenReflections() {

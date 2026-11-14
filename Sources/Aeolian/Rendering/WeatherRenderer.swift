@@ -257,16 +257,21 @@ final class WeatherRenderer {
     }
   }
 
+  var particlesBehindWindows = false
+  func inheritEntrance(from previous: WeatherRenderer) {
+    startedAt = simulation.elapsed - (previous.simulation.elapsed-previous.startedAt)
+  }
   enum AtmospherePlacement { case all, foreground, nativeBackground }
   private func isNativeAtmosphere(_ p: WeatherParticle) -> Bool {
     // All mist belongs behind native desktop objects, including its wisps.
     // Cloud wisps retain their existing foreground/background distribution.
-    simulation.effect == .mist || p.motion.w == 15 || p.motion.w == 12 || p.motion.w == 7
+    (particlesBehindWindows && (p.motion.w == 0 || p.motion.w == 1 || p.motion.w == 5 || p.motion.w == 9))
+      || simulation.effect == .mist || p.motion.w == 15 || p.motion.w == 12 || p.motion.w == 7
       || (p.motion.w == 2 && p.life.z > 0.5)
   }
   var hasBackgroundAtmosphere: Bool {
     simulation.decorations.contains(where: isNativeAtmosphere)
-      || ((simulation.effect == .mist || simulation.effect == .clouds) && simulation.particles.contains(where: isNativeAtmosphere))
+      || ((particlesBehindWindows || simulation.effect == .mist || simulation.effect == .clouds) && simulation.particles.contains(where: isNativeAtmosphere))
   }
   var hasForegroundContent: Bool {
     if simulation.effect.hasWater { return true }
@@ -281,7 +286,7 @@ final class WeatherRenderer {
     drawDecorations(encoder: encoder, uniforms: uniforms, ground: includeGround ? nil : false, placement: placement)
     var particleUniforms = uniforms
     if simulation.effect == .mist { particleUniforms.opacity *= simulation.fogAmount }
-    let volumes = simulation.effect == .mist || simulation.effect == .clouds
+    let volumes = simulation.effect == .mist || simulation.effect == .clouds || particlesBehindWindows
     if placement == .nativeBackground && !volumes { return }
     if placement == .all || !volumes {
       drawSprites(encoder: encoder, uniforms: particleUniforms, start: 0, count: simulation.particleCount)

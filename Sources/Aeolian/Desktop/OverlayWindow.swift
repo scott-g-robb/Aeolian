@@ -13,12 +13,8 @@ final class OverlayWindow: NSWindow {
     didSet { updateLevel() }
   }
 
-  var automaticallyBehindWindows = false {
-    didSet { updateLevel() }
-  }
-
   private func updateLevel() {
-    let next = behindWindows || automaticallyBehindWindows ? Self.desktopLevel : frontLevel
+    let next = behindWindows ? Self.desktopLevel : frontLevel
     if level != next { level = next }
   }
 

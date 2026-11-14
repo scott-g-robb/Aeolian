@@ -7,7 +7,7 @@ import XCTest
 final class Menu63Tests: XCTestCase {
   @MainActor private func saved() -> () -> Void {
     let store=UserDefaults.standard
-    let keys=["liveWeather","weatherEffect","seasonalDrift","wildlifeEffect","manualWindSpeed","manualCloudCoverage","snowfall","autumn","weatherUnits"]
+    let keys=["liveWeather","weatherEffect","seasonalDrift","wildlifeEffect","manualWindSpeed","manualCloudCoverage", "manualTemperature","snowfall","autumn","weatherUnits"]
     let values=keys.map{store.object(forKey:$0)}
     Preferences.liveWeather=false; Preferences.manualScene=WeatherScene(primary:.none)
     return {for (key,value) in zip(keys,values) {if let value {store.set(value,forKey:key)}else{store.removeObject(forKey:key)}}}

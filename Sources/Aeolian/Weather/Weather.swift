@@ -292,6 +292,7 @@ enum WeatherAPI {
 struct WeatherScene: Equatable {
   var primary: WeatherEffect
   var manualCloudCover: Float?
+  var manualTemperature: Float = 0
   var clouds: Float = 0
   var sunlight: Float = 0
   var fireflies: Float = 0  // Legacy secondary-layer compatibility.

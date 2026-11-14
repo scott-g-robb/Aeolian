@@ -694,6 +694,24 @@
 			<key>fileRef</key>
 			<string>51F5F80C3D82FFBA04043477</string>
 		</dict>
+		<key>BAD835B096B66679883C0430</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/Rendering/SurfaceHeat.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>D1229B0B7CB0BAEE3B0F2154</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>BAD835B096B66679883C0430</string>
+		</dict>
 		<key>2768DBB56659469D2F5EA770</key>
 		<dict>
 			<key>isa</key>
@@ -729,6 +747,24 @@
 			<string>PBXBuildFile</string>
 			<key>fileRef</key>
 			<string>27C8672E2B50E046982B1EB9</string>
+		</dict>
+		<key>5852524F041C4CC702FCDEE6</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/Rendering/WindowFrost.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>27064F1ED12097A3508EB945</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>5852524F041C4CC702FCDEE6</string>
 		</dict>
 		<key>CC177CBCD0C1EA87C5D7F2AC</key>
 		<dict>
@@ -964,6 +1000,24 @@
 			<key>fileRef</key>
 			<string>BE241AAE5633730526B217EF</string>
 		</dict>
+		<key>86F65BD91CED9B406AAF61EB</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/UI/OnboardingLeafArtwork.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>5D16D5F09D7CDD0DCA11A88D</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>86F65BD91CED9B406AAF61EB</string>
+		</dict>
 		<key>1DFCAA30B8595FE391798648</key>
 		<dict>
 			<key>isa</key>
@@ -982,6 +1036,24 @@
 			<key>fileRef</key>
 			<string>1DFCAA30B8595FE391798648</string>
 		</dict>
+		<key>6A9720BC100636053FEA4C4E</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/UI/SetupDeparture.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>E80B7A636A63CADDD311F2E1</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>6A9720BC100636053FEA4C4E</string>
+		</dict>
 		<key>3BC64A70BCA06DBA8BA4ADB5</key>
 		<dict>
 			<key>isa</key>
@@ -999,6 +1071,24 @@
 			<string>PBXBuildFile</string>
 			<key>fileRef</key>
 			<string>3BC64A70BCA06DBA8BA4ADB5</string>
+		</dict>
+		<key>AE2C309C41F688DAB4ECDE64</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/UI/TemperatureSlider.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>142A4F33B6A5A80F91A11256</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>AE2C309C41F688DAB4ECDE64</string>
 		</dict>
 		<key>F7DE3AFA1584C1B9C89C53C5</key>
 		<dict>
@@ -1216,6 +1306,24 @@
 			<key>fileRef</key>
 			<string>0EEF15FF2B821EF7D742F58C</string>
 		</dict>
+		<key>40CAD1CF138B47CDE3297938</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/Weather/SurfaceTemperature.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>9EC1513B9ACFFD387EDC82DD</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>40CAD1CF138B47CDE3297938</string>
+		</dict>
 		<key>9670B007A3E035A01A7CCD32</key>
 		<dict>
 			<key>isa</key>
@@ -1410,8 +1518,10 @@
 				<string>DDED71DC5A3EC820DD440FCB</string>
 				<string>2C541A8E00CE97700A15C8B3</string>
 				<string>51F5F80C3D82FFBA04043477</string>
+				<string>BAD835B096B66679883C0430</string>
 				<string>2768DBB56659469D2F5EA770</string>
 				<string>27C8672E2B50E046982B1EB9</string>
+				<string>5852524F041C4CC702FCDEE6</string>
 				<string>CC177CBCD0C1EA87C5D7F2AC</string>
 				<string>095D9CCA0251DACE4019BDFA</string>
 				<string>C8E97B82F40EA351A60AF8A3</string>
@@ -1425,8 +1535,11 @@
 				<string>478BE3395208D4A6FC20DEFC</string>
 				<string>849530A97E51C095074ECB1F</string>
 				<string>BE241AAE5633730526B217EF</string>
+				<string>86F65BD91CED9B406AAF61EB</string>
 				<string>1DFCAA30B8595FE391798648</string>
+				<string>6A9720BC100636053FEA4C4E</string>
 				<string>3BC64A70BCA06DBA8BA4ADB5</string>
+				<string>AE2C309C41F688DAB4ECDE64</string>
 				<string>F7DE3AFA1584C1B9C89C53C5</string>
 				<string>638A9610A2FD460BB1A28AAA</string>
 				<string>359389284264A636546C9171</string>
@@ -1439,6 +1552,7 @@
 				<string>84C75BED728CEAE3103C7776</string>
 				<string>1BE06978CA7984FDF09AFC84</string>
 				<string>0EEF15FF2B821EF7D742F58C</string>
+				<string>40CAD1CF138B47CDE3297938</string>
 				<string>9670B007A3E035A01A7CCD32</string>
 				<string>071B757CAFCA602203ED0BA0</string>
 				<string>ABBE11885431185E7451FB3C</string>
@@ -1521,8 +1635,10 @@
 				<string>BA28D094F54BD6EFB8ED6880</string>
 				<string>55F4C1F4A22C6D8C4EE18742</string>
 				<string>5D161B7FB9F98CFF163DA944</string>
+				<string>D1229B0B7CB0BAEE3B0F2154</string>
 				<string>EE3F6395CDDE51C69AFC6101</string>
 				<string>25478E7E88EF86116D6F2F06</string>
+				<string>27064F1ED12097A3508EB945</string>
 				<string>358ED632D7A57B105AF3510C</string>
 				<string>FCC9D9188F8DDDAD5B079592</string>
 				<string>E7B60CD393348CD08DA940FD</string>
@@ -1536,8 +1652,11 @@
 				<string>A0773BFB110C5D8E893B2E5B</string>
 				<string>BCBFDE08F8D946BB44F64A1F</string>
 				<string>61DE6F9946F7CDDB8513BEA8</string>
+				<string>5D16D5F09D7CDD0DCA11A88D</string>
 				<string>9CD5FCBA7F77AE7B080A51E7</string>
+				<string>E80B7A636A63CADDD311F2E1</string>
 				<string>56AA10873EF9974EFC4477F9</string>
+				<string>142A4F33B6A5A80F91A11256</string>
 				<string>0DB3953183ADAF54BEAC4A78</string>
 				<string>642C79339B029C30228E401F</string>
 				<string>ED5A5F4B405EBF5E05B5CCCA</string>
@@ -1550,6 +1669,7 @@
 				<string>E8582ECD09AF82B365C893B9</string>
 				<string>599BE507A2DD3301031F5B89</string>
 				<string>6C3FC4FE7849434725C0E9FF</string>
+				<string>9EC1513B9ACFFD387EDC82DD</string>
 				<string>0A33A871550721E55CB62FD3</string>
 				<string>466F877A31D1FEAADC29E3A3</string>
 				<string>5458712DA0F715C80D1A6431</string>

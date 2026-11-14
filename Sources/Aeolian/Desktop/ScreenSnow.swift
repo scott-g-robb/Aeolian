@@ -20,14 +20,11 @@ final class ScreenSnow {
   private let reflection: ScreenReflection
   private var placementTimer: Timer?
   private var coveredGeometryCheck: CFTimeInterval = -1
-  private var automaticallyBehind = false
-  private var presentationTransition = false
   private let occlusionMask = WindowOcclusionMask()
-  private var topWindowIDs = Set<CGWindowID>()
   private var effect = WeatherEffect.snow
   private var appliedScene: WeatherScene?
   private var appliedIntensity: Snowfall?
-  private let tracker = WindowTracker()
+  private let tracker: WindowTracker
   private var geometryRevision: UInt64 = .max
   private let light = SceneLight()
   private(set) var screen: NSScreen
@@ -166,8 +163,8 @@ final class ScreenSnow {
   func setReflections(_ enabled: Bool) {
     reflection.enabled = enabled
     reflection.live = Preferences.liveReflections
-    tracker.usesSnapshotReflections = enabled || reflection.fogBloomEnabled
-    if !enabled && !renderer.hasFog {
+    tracker.usesSnapshotReflections = enabled || reflection.fogBloomEnabled || reflection.heatRefractionEnabled
+    if !enabled && !renderer.hasFog && !renderer.hasHeat {
       reflection.stop()
       renderer.reflection = nil
     }
@@ -175,10 +172,19 @@ final class ScreenSnow {
 
   func setFogBloom(_ enabled: Bool) {
     reflection.fogBloomEnabled = enabled
-    tracker.usesSnapshotReflections = reflection.enabled || enabled
+    tracker.usesSnapshotReflections = reflection.enabled || enabled || reflection.heatRefractionEnabled
     if !enabled {
       renderer.fogBloomTexture = nil
-      if !renderer.hasWater { reflection.stop() }
+      if !renderer.hasWater && !renderer.hasHeat { reflection.stop() }
+    }
+    wake()
+  }
+  func setHeatRefraction(_ enabled: Bool) {
+    reflection.heatRefractionEnabled = enabled
+    tracker.usesSnapshotReflections = reflection.enabled || reflection.fogBloomEnabled || enabled
+    if !enabled {
+      renderer.heatBackground = nil
+      if !renderer.hasWater && !renderer.hasFog { reflection.stop() }
     }
     wake()
   }
@@ -219,7 +225,8 @@ final class ScreenSnow {
     wake()
   }
 
-  init?(screen: NSScreen, device: MTLDevice, snowOnWindows: @escaping () -> Bool) {
+  init?(screen: NSScreen, device: MTLDevice, tracker: WindowTracker = WindowTracker(),
+    snowOnWindows: @escaping () -> Bool) {
     guard let displayID = screen.displayID else { return nil }
     let simulation = SnowSimulation(
       width: Float(screen.frame.width),
@@ -236,6 +243,7 @@ final class ScreenSnow {
       return nil
     }
     self.snowOnWindows = snowOnWindows
+    self.tracker = tracker
     self.displayID = displayID
     self.screen = screen
     self.renderer = renderer
@@ -243,6 +251,7 @@ final class ScreenSnow {
     reflection.enabled = Preferences.screenReflections
     reflection.live = Preferences.liveReflections
     reflection.fogBloomEnabled = Preferences.fogBloom
+    reflection.heatRefractionEnabled = Preferences.heatRefraction
     renderer.weather.intensity = Preferences.snowfall
     renderer.weather.accumulates = Preferences.accumulate
     renderer.weather.evaporates = Preferences.meltSnow
@@ -253,7 +262,10 @@ final class ScreenSnow {
     window.behindWindows = Preferences.behindWindows
     window.showsInScreenshots = Preferences.showInScreenshots
     overFullScreen = Preferences.showOverFullScreen
-    dock = DockOverlay(screen: screen, device: device)
+    // Keep the Dock's material below application windows from the outset.
+    // Native occlusion follows zoom/restore continuously without moving or
+    // clearing its deposits when a coverage threshold is crossed.
+    dock = DockOverlay(screen: screen, device: device, level: OverlayWindow.desktopLevel)
     dock.window.behindWindows = Preferences.behindWindows
     dock.window.showsInScreenshots = Preferences.showInScreenshots
     renderer.dockOverlay = dock
@@ -262,7 +274,7 @@ final class ScreenSnow {
     backgroundFog.window.showsInScreenshots = Preferences.showInScreenshots
     renderer.backgroundFogOverlay = backgroundFog
     view = Self.makeView(device: device, size: screen.frame.size)
-    tracker.usesSnapshotReflections = reflection.enabled || reflection.fogBloomEnabled
+    tracker.usesSnapshotReflections = reflection.enabled || reflection.fogBloomEnabled || reflection.heatRefractionEnabled
 
     renderer.cursorLocation = { [unowned window] in
       let mouse = NSEvent.mouseLocation
@@ -277,9 +289,7 @@ final class ScreenSnow {
       let update = tracker.poll(now: now, eager: NSEvent.pressedMouseButtons != 0,
         frameInterval: (renderer.hasFog || renderer.hasWater) ? 1/Double(renderer.presentationFrameRate) : 1.0/62)
       let geometryChanged = geometryRevision != tracker.geometryRevision
-      let transitioning = tracker.hasPresentationTransition(now: now)
-      if geometryChanged || presentationTransition != transitioning {
-        presentationTransition = transitioning
+      if geometryChanged {
         updatePlacement()
         geometryRevision = tracker.geometryRevision
         renderer.desktopMoved(now: now)
@@ -298,8 +308,10 @@ final class ScreenSnow {
       light.update(screen: self.screen, now: now)
       renderer.reflection = reflection.update(
         screen: self.screen, now: now,
-        active: (renderer.hasWater || renderer.hasFog) && active && !asleep && !covered,
-        windows: tracker.reflectionWindows, water: renderer.hasWater, fog: renderer.hasFog, regions: renderer.reflectionRegions(now:now))
+        active: (renderer.hasWater || renderer.hasFog || renderer.hasHeat) && active && !asleep && !covered,
+        windows: tracker.reflectionWindows, water: renderer.hasWater, fog: renderer.hasFog,
+        regions: renderer.reflectionRegions(now:now), heat: renderer.hasHeat)
+      renderer.heatBackground = reflection.refractionTexture
       renderer.reflectionRect = reflection.waterRect
       renderer.fogCaptureTime = reflection.compositedAt ?? now
       renderer.fogBloomTexture = reflection.bloomTexture
@@ -315,6 +327,7 @@ final class ScreenSnow {
       // An empty scene has no next draw callback to notice its last puddle dried.
       // End capture here as well, before pausing the display link.
       reflection.stop()
+      renderer.heatBackground = nil
       renderer.reflection = nil
       renderer.fogBloomTexture = nil
       renderingPaused = true
@@ -323,6 +336,14 @@ final class ScreenSnow {
         placementTimer?.invalidate()
         placementTimer = nil
       }
+    }
+    renderer.holdStaticFrame = { [unowned self] in
+      // Native geometry notifications resume presentation before any movement.
+      // Without them, retain the ordinary clock rather than risk a stale rim.
+      guard WindowChanges.shared.available, active, !asleep, !covered, !fading,
+        !arriving, !following else { return }
+      startPlacementWatcher()
+      frameClock?.holdFrame()
     }
     self.simulation.stirred = { [unowned self] in wake() }
     renderer.nativeFrameRate = max(1, screen.maximumFramesPerSecond)
@@ -356,6 +377,7 @@ final class ScreenSnow {
       if let update = tracker.poll(now: CACurrentMediaTime(), eager: false) {
         renderer.updateWindows(update, onWindows: snowOnWindows())
       }
+      if renderer.frostAmount > 0.001 && geometryRevision != tracker.geometryRevision { wake() }
       updatePlacement()
     }
     timer.tolerance = 0.06
@@ -403,10 +425,14 @@ final class ScreenSnow {
     }
     if !active {
       reflection.stop()
+      renderer.heatBackground = nil
       renderer.reflection = nil
       renderer.fogBloomTexture = nil
     }
-    if !active { renderer.releaseFrames(of: view) }
+    if !active {
+      renderer.releaseFrames(of: view)
+      frameClock?.isPaused = true // A held static frame must clear for setup/sleep too.
+    }
     guard renderingPaused == active else { return }
     if active { Renderer.fitDrawable(of: view) }
     renderingPaused = !active
@@ -457,29 +483,17 @@ final class ScreenSnow {
 
   private func updatePlacement() {
     let local = CGRect(origin: .zero, size: screen.frame.size)
-    let top = screen.visibleFrame.maxY - screen.frame.minY
-    let allowsFullScreen = overFullScreen && tracker.fullScreenInView
-    let behind =
-      !allowsFullScreen
-      && (tracker.hasPresentationTransition(now: CACurrentMediaTime()) || WindowCoverage.shouldYield(
-        screen: local, windows: tracker.applicationFrames, alreadyBehind: automaticallyBehind))
-    let topWindows =
-      allowsFullScreen
-      ? [:]
-      : WindowCoverage.windowsAtTop(
-        screen: local, top: top, windows: tracker.applicationWindows, previous: topWindowIDs)
-    topWindowIDs = Set(topWindows.keys)
-    let occluders =
-      (behind || window.behindWindows ? [] : topWindows.sorted { $0.key < $1.key }.map(\.value)) + panelFrames
+    let maximized = !tracker.fullScreenInView && WindowCoverage.hasMaximizedWindow(
+      screen: local, top: screen.visibleFrame.maxY-screen.frame.minY, windows: tracker.applicationFrames)
+    renderer.setBirthDepth(behind: maximized, calm: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    // Depth is a user choice, never a consequence of window coverage, zoom,
+    // restoration or a transient presentation transform. Changing the whole
+    // overlay's level makes existing particles teleport across real windows.
+    let occluders = panelFrames
     if let layer = view.layer {
       occlusionMask.apply(to: layer, bounds: local, excluding: occluders)
     }
     dock.setOccludingWindows(occluders)
-    guard behind != automaticallyBehind else { return }
-    automaticallyBehind = behind
-    window.automaticallyBehindWindows = behind
-    dock.window.automaticallyBehindWindows = behind
-    activityChanged()
   }
 
   /// Going full screen, an app adds its Space as the move starts, though it is the current one only once the app is
@@ -675,7 +689,14 @@ final class ScreenSnow {
   }
 
   func windowGeometryChanged() {
-    guard covered, !asleep else { return }
+    guard !asleep else { return }
+    if !covered {
+      if renderingPaused && renderer.frostAmount > 0.001 {
+        tracker.watchClosely(now: CACurrentMediaTime())
+        wake()
+      }
+      return
+    }
     let now = CACurrentMediaTime()
     guard now - coveredGeometryCheck > 0.15 else { return }
     coveredGeometryCheck = now
@@ -686,6 +707,7 @@ final class ScreenSnow {
   func watchWindows() {
     checkCovered()
     tracker.watchClosely(now: CACurrentMediaTime())
+    if renderer.frostAmount > 0.001 { wake() }
     for delay in [0.25, 0.75, 1.4] {
       DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
         guard let self, !asleep else { return }

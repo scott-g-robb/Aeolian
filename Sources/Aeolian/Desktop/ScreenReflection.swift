@@ -35,6 +35,7 @@ final class ScreenReflection {
   private var wallpaperURL: URL?
   private var wallpaperAt: Double = -100
   private(set) var bloomTexture: MTLTexture?
+  private(set) var refractionTexture: MTLTexture?
   private(set) var bloomRect = SIMD4<Float>(0,0,1,1)
   private(set) var waterRect = SIMD4<Float>(0,0,1,1)
   private(set) var stoppedByUser = false
@@ -50,18 +51,20 @@ final class ScreenReflection {
   /// Retained preference: desktop imagery versus window-only water snapshots.
   var live = false { didSet { if oldValue != live { invalidate() } } }
   var fogBloomEnabled = false { didSet { if fogBloomEnabled && !oldValue { stoppedByUser = false } } }
+  var heatRefractionEnabled = true { didSet { if heatRefractionEnabled && !oldValue { stoppedByUser = false } } }
   init(device: MTLDevice, displayID: CGDirectDisplayID) { self.device=device;self.displayID=displayID }
   deinit { removeMonitors(); cleanWallpaperTask?.cancel() }
 
   func update(screen: NSScreen, now: Double, active: Bool, windows: [ReflectionWindow] = [],
-    water: Bool = true, fog: Bool = false, regions: [CGRect]? = nil) -> MTLTexture? {
+    water: Bool = true, fog: Bool = false, regions: [CGRect]? = nil, heat: Bool = false) -> MTLTexture? {
     guard active else { stop(); return nil }
     screenFrame=screen.frame; currentWindows=windows
     bloomTexture=nil
+    refractionTexture=nil
     if now-wallpaperAt >= 60 { wallpaperAt=now;updateWallpaper(screen) }
     if now-permissionAt > 2 { permissionAt=now;permission=ScreenshotAccess.shared.isGranted }
     let demand=DesktopCaptureDemand(water:water,fog:fog,reflectionsEnabled:enabled,
-      liveReflections:live,bloomEnabled:fogBloomEnabled)
+      liveReflections:live,bloomEnabled:fogBloomEnabled,heat:heat,refractionEnabled:heatRefractionEnabled)
     guard (demand.live || demand.snapshots),permission,!stoppedByUser,now>=retryAfter else {
       windowSnapshots?.stop();removeMonitors()
       status=stoppedByUser ? "Screenshots stopped" : (demand.live || demand.snapshots) && !permission
@@ -81,14 +84,15 @@ final class ScreenReflection {
     guard let snapshots=windowSnapshots else { return wallpaper }
     installMonitors()
     snapshots.maximumWidth=maximumWidth
-    snapshots.refreshInterval=max(1,refreshInterval)*(powerBudget == .saver ? 3:powerBudget == .battery ? 2:1)
+    snapshots.refreshInterval=max(1,demand.refraction ? min(2,refreshInterval):refreshInterval)*(powerBudget == .saver ? 3:powerBudget == .battery ? 2:1)
     snapshots.minimumEventInterval=powerBudget == .saver ? 1:powerBudget == .battery ? 0.5:0.2
     if demand.bloom { refreshCleanWallpaper(screen:screen,now:now) }
     snapshots.update(windows:windows,size:screen.frame.size,wallpaper:wallpaperTexture,now:now,
-      regions:demand.bloom ? nil:regions,includeDesktop:demand.live,
-      separateWater:demand.bloom && water && enabled && !live)
+      regions:demand.bloom || demand.refraction ? nil:regions,includeDesktop:demand.live,
+      separateWater:(demand.bloom || demand.refraction) && water && enabled && !live)
     if demand.bloom { bloomTexture=snapshots.texture }
-    status=demand.bloom ? "Fog bloom · Cached screenshots":"Reflections · Cached window screenshots"
+    if demand.refraction && snapshots.hasDesktopImage { refractionTexture=snapshots.texture }
+    status=demand.refraction ? "Heat refraction · Cached screenshots":demand.bloom ? "Fog bloom · Cached screenshots":"Reflections · Cached window screenshots"
     return water && enabled ? snapshots.waterTexture ?? wallpaper:wallpaper
   }
 
@@ -122,19 +126,19 @@ final class ScreenReflection {
     ScreenshotAccess.shared.invalidateIfDenied(error)
     let e=error as NSError
     stoppedByUser=e.domain == SCStreamErrorDomain && e.code == SCStreamError.userStopped.rawValue
-    windowSnapshots?.stop();removeMonitors();bloomTexture=nil
+    windowSnapshots?.stop();removeMonitors();bloomTexture=nil;refractionTexture=nil
     retryAfter=CACurrentMediaTime()+20
     status="Wallpaper · Screenshots unavailable"
   }
   func prepare(into command: MTLCommandBuffer) { windowSnapshots?.encode(into:command) }
   func stop() {
     generation+=1;cleanWallpaperTask?.cancel();cleanWallpaperTask=nil;cleanWallpaper=nil;cleanWallpaperAt = -100
-    windowSnapshots?.stop();removeMonitors();currentWindows.removeAll();bloomTexture=nil
+    windowSnapshots?.stop();removeMonitors();currentWindows.removeAll();bloomTexture=nil;refractionTexture=nil
     wallpaper=nil;wallpaperURL=nil;wallpaperAt = -100;status="Screenshots paused"
   }
   func invalidate() {
     generation+=1;cleanWallpaperTask?.cancel();cleanWallpaperTask=nil;cleanWallpaper=nil;cleanWallpaperAt = -100
-    windowSnapshots?.stop();permissionAt = -100;retryAfter=0
+    windowSnapshots?.stop();refractionTexture=nil;permissionAt = -100;retryAfter=0
   }
 
   private func refreshCleanWallpaper(screen: NSScreen, now: CFTimeInterval) {

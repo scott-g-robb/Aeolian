@@ -25,6 +25,9 @@ final class DockOverlay {
   }
 
   func setDetailedRendering(_ detailed: Bool) {
+    // Keep the existing texture scale while any deposits remain. Downgrading
+    // between weather scenes can rescale the last presented leaves for a frame.
+    guard detailed || height == 1 else { return }
     let next: CGFloat = detailed ? 2 : 1
     guard next != scale else { return }
     scale = next
@@ -46,7 +49,7 @@ final class DockOverlay {
     // blocking the main display-link callback during window animations.
     layer.maximumDrawableCount = 3
     // While the strip resizes, a frame of the other size stays pinned to the shared origin instead of stretching.
-    layer.contentsGravity = .resize
+    layer.contentsGravity = .bottomLeft
     layer.needsDisplayOnBoundsChange = false
     let view = NSView(frame: CGRect(origin: .zero, size: screen.frame.size))
     view.layer = layer

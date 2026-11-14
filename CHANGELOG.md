@@ -1,5 +1,35 @@
 # Aeolian changes
 
+## 0.15.0 — A little continuity
+
+- The customisation panel gathers into Next, then a rolling wind curl carries the
+  desktop's existing autumn leaves toward the menu-bar arrow. Leaves flutter
+  independently, with different drag and inertia opening the rolling curl as
+  it slows gently at the arrow. The arrow fades in during the same scene.
+  Reduced Motion keeps a short, stationary handoff.
+- Frosted grows inward over window and Dock edges as a soft icy texture without
+  cracks or an exterior glow. Traffic lights and the working area stay clear.
+- Above 28°C, heat mirages distort the background above window ledges, the Dock
+  and the desktop floor, becoming stronger toward 45°C. Heat Refraction uses
+  optional Screenshot Access and cached screenshots; without access it retains
+  a faint procedural shimmer. Both thermal effects form and fade gradually.
+- Advanced atmosphere settings gain a centred Temperature balance, saved with
+  each preset. Effects suggest suitable starting values. Snow, sleet, hail, rain,
+  storms and mist cannot select heat; old presets and new drafts start neutral.
+- Maximizing a desktop window sends only newly emitted drops behind windows.
+  Existing drops retain their original depth and lifetime. Both emitter groups
+  are reused, retaining sky motion, water and material through repeated zooms.
+- High window edges no longer accelerate snow and botanical accumulation by
+  immediately recycling every landing. Replacement particles traverse the
+  intercepted distance off screen, automatically accounting for the height and
+  width of all catching windows without removing existing material.
+- Dock deposits stay in a fixed native background layer and remain simulated
+  while covered. Resting and floating leaves share their pile's depth; missed
+  drawables retain the previous frame and resizing keeps deposits anchored.
+- Maximized windows retain supporting ledges. Mission Control releases material
+  instead of hiding and restoring it. Settled frost holds its frame while idle,
+  then resumes on native geometry changes and clears correctly for sleep/setup.
+
 ## 0.14.4 — Aeolian, a continuous sky
 
 - Atmos is now Aeolian. App, installer, menus, project and repository names are
