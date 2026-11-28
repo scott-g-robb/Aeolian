@@ -67,8 +67,40 @@ final class EffectInteractionTests: XCTestCase {
       XCTAssertEqual(drift.count, 0, reason)
       XCTAssertEqual(released.count, 1, reason)
       XCTAssertEqual(released[0].area, 2)
+      XCTAssertEqual(released[0].canSettleInPlace, reason != "cursor", reason)
       if reason == "cursor" { XCTAssertGreaterThan(released[0].velocity.y, 50) }
     }
+  }
+
+  func testDryingPreservesLeafDensityAndDoesNotDepositLoosePiles() throws {
+    let sim = SnowSimulation(width: 800, height: 400, snowfall: .off)
+    sim.autumn = true
+    let water = pool(id: 0, origin: .zero)
+    sim.waterSurfaces = [water]
+    let sprites = UnsafeMutablePointer<Sprite>.allocate(capacity: 384)
+    defer { sprites.deallocate() }
+    for i in 0..<80 {
+      XCTAssertTrue(sim.surfaceDrift.catchMaterial(x: 180 + Float(i % 12) * 5, from: 100, to: 0,
+        velocity: SIMD2(0, -60), size: 12, seed: Float(i + 1)/100, area: 66, turn: 0.3, water: [water]))
+    }
+    let floating = sim.surfaceDrift.sprites
+    _ = water.extract(x: 250, radius: 1000, fraction: 1)
+    water.step(dt: 1/120, evaporates: false, clearing: false)
+    _ = sim.step(dt: 1/120, cursor: away)
+    XCTAssertEqual(sim.surfaceDrift.count, 0)
+    let count = sim.writeSprites(into: sprites, capacity: 384)
+    XCTAssertEqual(count, floating.count)
+    XCTAssertEqual(count, sim.groundSpriteCount)
+    for old in floating {
+      let leaf = try XCTUnwrap((0..<count).map { sprites[$0] }.first { $0.leaf == old.leaf })
+      XCTAssertEqual(leaf.position.x, old.position.x, accuracy: 0.01)
+      XCTAssertEqual(leaf.position.y, old.position.y, accuracy: 0.15)
+      XCTAssertEqual(leaf.size, old.size)
+      XCTAssertEqual(leaf.alpha, old.alpha)
+    }
+    for _ in 0..<120 { _ = sim.step(dt: 1/120, cursor: away) }
+    XCTAssertEqual(sim.writeSprites(into: sprites, capacity: 384), 80)
+    XCTAssertEqual(sim.pileTop, 0, "Drying reveals the same leaves without creating bulk beneath them")
   }
 
   func testOccludedPuddlesAndUpwardCrossingsDoNotCatchLeaves() {

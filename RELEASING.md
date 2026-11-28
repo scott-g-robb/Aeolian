@@ -75,6 +75,22 @@ from earlier Aeolian builds are migrated automatically.
 
 ## Publish a release
 
+For TestFlight, assign the processed build to every active beta group before
+publishing its shared version metadata. After verifying the expiry in App Store
+Connect, run:
+
+```sh
+python3 scripts/publish-beta-feed.py \
+  build/appstore/Aeolian.xcarchive/Products/Applications/Aeolian.app \
+  --expires-at '<TestFlight expiry in UTC, e.g. 2027-02-18T19:20:00Z>' --publish
+```
+
+This updates only `testflight.json` on the public `updates` branch. It does not
+publish source changes or a GitHub release. Check the installed TestFlight build
+with `--verify-store-updates --expect-current`; before updating an older beta, use
+`--expect-update`. The app checks the public App Store through Apple's lookup
+service separately, so beta build numbers never advertise a public Store update.
+
 Developer ID and WeatherKit authorization do **not** replace notarization. An
 unnotarized Developer ID build is rejected by Gatekeeper on other Macs. Never
 upload a plain local installer as a public release.
@@ -109,8 +125,8 @@ The script tests and builds both architectures, notarizes and staples the app,
 creates and notarizes the disk image, updates its checksum, pushes the commit and
 publishes a GitHub release with `Aeolian.dmg` and `Aeolian.dmg.sha256`. It uses the
 repository `scott-g-robb/Aeolian`; `RELEASE_REPOSITORY=owner/Aeolian` overrides it.
-`NOTARY_PROFILE` selects another Keychain profile. It never publishes to the
-original Snowhush repository.
+`NOTARY_PROFILE` selects another Keychain profile. Confirm any repository override
+before publishing.
 
 Before uploading, test installation and permissions on a Mac that has not run a
 development build. Check the installed menu, all scenes, multi-display placement,
@@ -181,7 +197,7 @@ must project a horizontal orbit around the stem, never a flat screen-plane pinwh
 Check diagonal window throws for both velocity components, cohesive blobs and thin
 ligaments during fast cursor strokes, and sharp foam bubbles fading within a second.
 All six floating drift styles must share splash momentum. Maple rotor inclination
-and lean must vary between individual seeds. The current development version is 0.15.0 (build 80).
+and lean must vary between individual seeds. The current development version is 0.15.1 (build 94).
 Keep the previous stable 0.14.0 artifacts; discard superseded experimental packages.
 
 For build 50, check flotation on the landing frame and after water rises beneath

@@ -14,7 +14,7 @@ protocol WeatherLocationClient: AnyObject {
 extension CLLocationManager: WeatherLocationClient {}
 
 /// Location and weather are requested only while Live Weather is selected and the session is awake.
-/// Coordinates stay in memory; only rounded coordinates are sent to Open-Meteo over HTTPS.
+/// Coordinates stay in memory; only rounded coordinates are sent to Apple Weather.
 final class LiveWeather: NSObject, CLLocationManagerDelegate {
   private(set) var enabled = false
   private(set) var snapshot: WeatherSnapshot?
@@ -23,8 +23,13 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
   private(set) var locationName = "Waiting for location"
   private(set) var locationDetail = ""
   private(set) var provider = "Apple Weather"
-  private(set) var providerURL = URL(string: "https://open-meteo.com/")!
-  private(set) var attributionMark: NSImage?
+  private(set) var providerURL = URL(string: "https://weatherkit.apple.com/legal-attribution.html")!
+  private(set) var attributionMark: NSImage? = {
+    guard let url = Bundle.main.url(forResource: "AppleWeatherMark", withExtension: "png"),
+      let mark = NSImage(contentsOf: url) else { return nil }
+    mark.isTemplate = true
+    return mark
+  }()
   private let geocoder = CLGeocoder()
   private var recovery = WeatherRecovery()
   private var appleFailures = 0
@@ -41,7 +46,11 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
     var locationTimeout: TimeInterval = 25
     var requestTimeout: TimeInterval = 25
     var retryInterval: (TimeInterval) -> TimeInterval = { $0 }
-    var refreshInterval: TimeInterval = 900
+    var refreshInterval: TimeInterval = 600
+    var celebrationBoundary: (Date, WeatherSnapshot) -> Date? = {
+      FireworkCalendar.nextBoundary(after: $0, countryCode: $1.celebrationCountry, timeZone: $1.celebrationTimeZone,
+        birthday: Preferences.fireworkBirthday)
+    }
   }
   private let makeLocation: () -> WeatherLocationClient
   private let appleAvailable: () -> Bool
@@ -54,10 +63,13 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
   private var requestTimeout: Timer?
   private var coordinate: CLLocation?
   private var timer: Timer?
+  private var scheduledRetry=false
   private var locationTimeout: Timer?
   private var expiryTimer: Timer?
   private var alertTimer: Timer?
   private var countryCode: String?
+  private var locationTimeZone: TimeZone?
+  private var celebrationTimer: Timer?
   private var task: Task<Void, Never>?
   private var generation = 0
   private var suspended = false
@@ -90,7 +102,10 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
     self.resolvesNames = resolvesNames
     self.timing = timing
     super.init()
-    provider = appleAvailable() ? "Apple Weather" : "Open-Meteo · Apple Weather fallback"
+    NotificationCenter.default.addObserver(self, selector: #selector(celebrationClockChanged),
+      name: .NSSystemClockDidChange, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(celebrationClockChanged),
+      name: .NSSystemTimeZoneDidChange, object: nil)
   }
 
   var current: WeatherSnapshot? {
@@ -128,6 +143,7 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
     } else {
       coordinate = nil
       countryCode = nil
+      locationTimeZone = nil
       locationName = "Location access is off"
       locationDetail = ""
       snapshot = nil
@@ -135,19 +151,6 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
       status = "Live Weather is off"
       changed()
     }
-  }
-
-  func setSource(_ source: WeatherSource) {
-    Preferences.weatherSource = source
-    cancel()
-    recovery.resetRetries()
-    snapshot = nil
-    updatedAt = nil
-    appleFailures = 0
-    startNetworkMonitor()
-    provider = source == .openMeteo ? "Open-Meteo" : "Apple Weather"
-    if enabled { refresh(force: true, automatic: true) }
-    changed()
   }
 
   func setSuspended(_ suspended: Bool) {
@@ -161,6 +164,7 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
       lastRequest = .distantPast
       startNetworkMonitor()
       scheduleExpiry()
+      rescheduleCelebrations()
       refresh(force: true, automatic: true)
     }
   }
@@ -223,7 +227,7 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
       updatedAt = nil
       status = "Location access is off — allow Location in Settings"
       changed()
-      schedule(after: 900)
+      schedule(after: timing.refreshInterval)
     @unknown default:
       failed("Location unavailable")
     }
@@ -259,7 +263,7 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
     }
     let moved = coordinate.map { location.distance(from: $0) > 2000 } ?? true
     if moved && task != nil { cancelRequest() }
-    if moved { countryCode = nil }
+    if moved { countryCode = nil; locationTimeZone = nil }
     coordinate = location
     locationDetail = String(
       format: "Approximate location: %.3f°, %.3f°", location.coordinate.latitude,
@@ -288,7 +292,8 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
     guard task == nil, enabled, !suspended,
       locationAuthorization == .authorized
         || locationAuthorization == .authorizedAlways,
-      let url = WeatherAPI.url(latitude: coordinate.latitude, longitude: coordinate.longitude)
+      coordinate.latitude.isFinite, coordinate.longitude.isFinite,
+      (-90...90).contains(coordinate.latitude), (-180...180).contains(coordinate.longitude)
     else { return }
     lastRequest = Date()
     let token = generation
@@ -301,19 +306,13 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
         if let requestWeather {
           reading = try await requestWeather(source, coordinate, countryCode)
         } else {
-          reading = try await WeatherRequest.fetch(
-            source: source, appleAvailable: appleAvailable(),
-            retryDelay: timing.retryInterval(1),
-            apple: {
-              let rounded = CLLocation(
-                latitude: (coordinate.latitude * 100).rounded() / 100,
-                longitude: (coordinate.longitude * 100).rounded() / 100)
-              return try await AppleWeather.fetch(at: rounded, countryCode: self.countryCode)
-            },
-            openMeteo: {
-              let (data, response) = try await self.session.data(from: url)
-              return try WeatherAPI.decode(data, response: response)
-            })
+          reading = try await WeatherRequest.fetchApple(available: appleAvailable(),
+            retryDelay: timing.retryInterval(1)) {
+            let rounded = CLLocation(
+              latitude: (coordinate.latitude * 100).rounded() / 100,
+              longitude: (coordinate.longitude * 100).rounded() / 100)
+            return try await AppleWeather.fetch(at: rounded, countryCode: self.countryCode)
+          }
         }
         guard enabled, !suspended, generation == token, !Task.isCancelled else { return }
         var weather = reading.snapshot
@@ -337,6 +336,8 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
           }
         }
         weather.latitude = (coordinate.latitude * 100).rounded() / 100
+        weather.countryCode = countryCode
+        weather.timeZoneIdentifier = locationTimeZone?.identifier
         requestTimeout?.invalidate(); requestTimeout = nil
         task = nil
         snapshot = weather
@@ -347,6 +348,7 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
         changed()
         scheduleExpiry()
         scheduleAlertBoundary()
+        rescheduleCelebrations()
         schedule(after: refreshAfter)
       } catch {
         guard generation == token, enabled, !suspended, !Task.isCancelled else { return }
@@ -415,14 +417,18 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
         return
       }
       countryCode = place.isoCountryCode
+      locationTimeZone = place.timeZone
+      snapshot?.countryCode = countryCode
+      snapshot?.timeZoneIdentifier = locationTimeZone?.identifier
+      rescheduleCelebrations()
       if let name = LocationPresentation.name(
         district: place.subLocality,
         city: place.locality ?? place.subAdministrativeArea, region: place.administrativeArea,
         country: place.country)
       {
         locationName = name
-        changed()
       }
+      changed()
     }
   }
 
@@ -443,6 +449,7 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
       cancel()
       coordinate = nil
       countryCode = nil
+      locationTimeZone = nil
       snapshot = nil
       updatedAt = nil
       locationName = "Location access is off"
@@ -456,14 +463,16 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
   private func schedule(after interval: TimeInterval, retry: Bool = false) {
     timer?.invalidate()
     guard enabled, !suspended else { return }
-    let delay = retry ? timing.retryInterval(interval) : interval
-    let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+    scheduledRetry=retry
+    let aligned = !retry && interval == 600 && timing.refreshInterval == 600
+    let delay = retry ? timing.retryInterval(interval) : aligned ? WeatherRefreshClock.next(after:Date()).timeIntervalSinceNow:interval
+    let timer = Timer(timeInterval: max(0.001,delay), repeats: false) { [weak self] _ in
       guard let self else { return }
       self.timer?.invalidate()
       self.timer = nil
       refresh(force: true, automatic: true, renewLocation: !retry)
     }
-    timer.tolerance = min(1, delay * 0.05)
+    timer.tolerance = aligned ? 0:min(1, delay * 0.05)
     RunLoop.main.add(timer, forMode: .common)
     self.timer = timer
   }
@@ -498,6 +507,27 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
     alertTimer = timer
   }
 
+  /// Calendar boundaries run independently of the aligned ten-minute weather refresh.
+  /// A late launch/wake uses the remaining window; expired celebrations never replay.
+  func rescheduleCelebrations() {
+    celebrationTimer?.invalidate(); celebrationTimer = nil
+    guard enabled, !suspended, Preferences.celebrationFireworks, let snapshot,
+      let boundary = timing.celebrationBoundary(Date(), snapshot) else { return }
+    let timer = Timer(fire: boundary, interval: 0, repeats: false) { [weak self] _ in
+      guard let self, enabled, !suspended else { return }
+      changed()
+      rescheduleCelebrations()
+    }
+    timer.tolerance = 0
+    RunLoop.main.add(timer, forMode: .common)
+    celebrationTimer = timer
+  }
+  @objc private func celebrationClockChanged() {
+    guard enabled, !suspended else { return }
+    if timer != nil && !scheduledRetry {schedule(after:timing.refreshInterval)}
+    rescheduleCelebrations(); changed()
+  }
+
   private func cancelLocationRequest() {
     locationTimeout?.invalidate()
     locationTimeout = nil
@@ -525,11 +555,25 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
     cancelLocationRequest()
     expiryTimer?.invalidate()
     alertTimer?.invalidate()
+    celebrationTimer?.invalidate(); celebrationTimer = nil
     geocoder.cancelGeocode()
   }
 
   func stop() {
+    enabled = false
     cancel()
     session.invalidateAndCancel()
+  }
+  deinit { NotificationCenter.default.removeObserver(self); celebrationTimer?.invalidate() }
+}
+
+/// Local wall-clock boundaries also handle quarter-hour-offset time zones and
+/// daylight-saving transitions. Initial fetches and recovery retries stay prompt.
+enum WeatherRefreshClock {
+  static func next(after date:Date,calendar:Calendar = .current)->Date {
+    guard date.timeIntervalSince1970.isFinite,
+      let minute=calendar.dateInterval(of:.minute,for:date)?.start else {return Date().addingTimeInterval(600)}
+    let distance=10-calendar.component(.minute,from:date)%10
+    return calendar.date(byAdding:.minute,value:distance,to:minute) ?? date.addingTimeInterval(600)
   }
 }

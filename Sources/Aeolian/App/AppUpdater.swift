@@ -1,20 +1,5 @@
 #if APP_STORE
-import AppKit
-
-/// Store installations are updated exclusively by the Mac App Store.
-final class AppUpdater {
-  static let isStore = true
-  var changed: () -> Void = {}
-  var lastCheckedAt: Date? { nil }
-  var updateAvailable: Bool { false }
-  var checkStatus: String { "Managed by App Store" }
-  var menuTitle: String { "App Store Updates…" }
-  func setAutomaticActivity(enabled: Bool, active: Bool) {}
-  func check() {
-    NSWorkspace.shared.open(URL(string: "macappstore://itunes.apple.com/app/id6832753164")!)
-  }
-  func stop() {}
-}
+typealias AppUpdater = StoreUpdater
 #else
 import AppKit
 

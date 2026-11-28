@@ -3,6 +3,11 @@
 import hashlib, plistlib
 from pathlib import Path
 root=Path(__file__).resolve().parent.parent
+store_info = plistlib.loads((root/'Resources/Info.plist').read_bytes())
+store_info['NSLocationUsageDescription'] = 'Live Weather uses your approximate location for local conditions from Apple Weather and local celebration timing. Location is optional; manual atmospheres work without it.'
+generated = root/'build/generated'
+generated.mkdir(parents=True, exist_ok=True)
+(generated/'AppStore-Info.plist').write_bytes(plistlib.dumps(store_info))
 objects={}
 def ident(name):return hashlib.sha256(name.encode()).hexdigest()[:24].upper()
 def add(object_key,isa,**fields):
@@ -29,6 +34,11 @@ cp -X "$SRCROOT/LICENSE" "$resources/LICENSE.txt"
 cp -X "$SRCROOT/NOTICE.md" "$resources/NOTICE.md"
 cp -X "$SRCROOT/Resources/IntroAudio.mp3" "$resources/IntroAudio.mp3"
 cp -X "$SRCROOT/Resources/PrivacyInfo.xcprivacy" "$resources/PrivacyInfo.xcprivacy"
+cp -X "$SRCROOT/Resources/AppleWeatherMark.png" "$resources/AppleWeatherMark.png"
+rm -rf "$resources/Sounds"
+cp -R -X "$SRCROOT/Resources/Sounds" "$resources/Sounds"
+rm -rf "$resources/Strings"
+cp -R -X "$SRCROOT/Sources/Aeolian/Strings" "$resources/Strings"
 # Remove inherited download metadata only from our newly assembled build resources.
 /usr/bin/xattr -dr com.apple.quarantine "$resources"
 ''')
@@ -36,9 +46,12 @@ configs=[];projectconfigs=[]
 for name in ['Debug','Release','AppStore']:
  settings={'PRODUCT_NAME':'Aeolian','PRODUCT_MODULE_NAME':'Aeolian','PRODUCT_BUNDLE_IDENTIFIER':'dev.grobb.Atmos','DEVELOPMENT_TEAM':'8QDD68TVRK','CODE_SIGN_STYLE':'Automatic','CODE_SIGN_ENTITLEMENTS':'Resources/WeatherKit.entitlements','INFOPLIST_FILE':'Resources/Info.plist','GENERATE_INFOPLIST_FILE':'NO','MACOSX_DEPLOYMENT_TARGET':'14.0','SDKROOT':'macosx','SUPPORTED_PLATFORMS':'macosx','SWIFT_VERSION':'5.0','SWIFT_OPTIMIZATION_LEVEL':'-Onone' if name=='Debug' else '-O','SWIFT_COMPILATION_MODE':'wholemodule' if name=='Release' else 'singlefile','ENABLE_HARDENED_RUNTIME':'YES','ENABLE_USER_SCRIPT_SANDBOXING':'NO','OTHER_SWIFT_FLAGS':['$(inherited)','-I','$(SRCROOT)/Sources/CWeatherCore/include'],'HEADER_SEARCH_PATHS':['$(inherited)','$(SRCROOT)/Sources/CWeatherCore/include'],'LIBRARY_SEARCH_PATHS':['$(inherited)','$(SRCROOT)/.build/weather-core'],'OTHER_LDFLAGS':['$(inherited)','-laeolian_weather_core'],'LD_RUNPATH_SEARCH_PATHS':['$(inherited)','@executable_path/../Frameworks'],'COMBINE_HIDPI_IMAGES':'YES'}
  if name != 'Debug':
+  settings['DEBUG_INFORMATION_FORMAT'] = 'dwarf-with-dsym'
+  settings['GCC_GENERATE_DEBUGGING_SYMBOLS'] = 'YES'
   settings['CODE_SIGN_INJECT_BASE_ENTITLEMENTS'] = 'NO'
   settings['OTHER_CODE_SIGN_FLAGS'] = ['$(inherited)', '--timestamp']
  if name == 'AppStore':
+  settings['INFOPLIST_FILE'] = 'build/generated/AppStore-Info.plist'
   settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = 'APP_STORE'
   settings['CODE_SIGN_ENTITLEMENTS'] = 'Resources/AppStore.entitlements'
   settings['ENABLE_APP_SANDBOX'] = 'YES'

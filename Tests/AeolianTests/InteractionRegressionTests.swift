@@ -204,7 +204,7 @@ final class InteractionRegressionTests: XCTestCase {
     reading.cloudCover = 35
     scene = WeatherScene(weather: reading)
     XCTAssertEqual(scene.primary, .rain)
-    XCTAssertGreaterThan(scene.sunlight, 0)
+    XCTAssertEqual(scene.sunlight, 0, "Partly cloudy rain must not include imperceptible rays")
     XCTAssertGreaterThan(scene.clouds, 0)
     reading = WeatherSnapshot(
       time: Date().timeIntervalSince1970, weatherCode: 95, temperature: 12, windSpeed: 8,

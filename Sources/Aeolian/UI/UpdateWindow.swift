@@ -4,9 +4,9 @@ import QuartzCore
 /// The updater shares Atmos's welcome surface, artwork, typography and controls.
 final class UpdatePanel:NSObject {
   private let window:UpdatePanelWindow
-  private let title=NSTextField(wrappingLabelWithString:"")
-  private let detail=NSTextField(wrappingLabelWithString:"")
-  private let status=NSTextField(labelWithString:"")
+  private let title=NSTextField(wrappingLabelWithString:L(""))
+  private let detail=NSTextField(wrappingLabelWithString:L(""))
+  private let status=NSTextField(labelWithString:L(""))
   private let progress=NSProgressIndicator()
   private let primary=AeolianPrimaryButton(title:"Done")
   private let secondary=NSButton(title:"Not Now",target:nil,action:nil)
@@ -17,7 +17,7 @@ final class UpdatePanel:NSObject {
     let size=CGSize(width:520,height:400)
     window=UpdatePanelWindow(contentRect:CGRect(origin:.zero,size:size),styleMask:.borderless,backing:.buffered,defer:false)
     super.init()
-    window.title="Aeolian Updates"
+    window.title=L("Aeolian Updates")
     window.isOpaque=false;window.backgroundColor = .clear;window.hasShadow=true
     window.level = AeolianPanelPresentation.level;window.identifier = AeolianPanelPresentation.identifier
     window.appearance=Preferences.interfaceAppearance.native
@@ -61,10 +61,10 @@ final class UpdatePanel:NSObject {
   @objc private func choosePrimary(){primaryAction()}
   @objc private func chooseSecondary(){secondaryAction()}
   func show(title:String,detail:String,primary:String,secondary:String?=nil,working:Bool=false) {
-    self.title.stringValue=title;self.detail.stringValue=detail
-    self.primary.title=primary;self.primary.isHidden=primary.isEmpty
+    self.title.stringValue=L(title);self.detail.stringValue=L(detail)
+    self.primary.title=L(primary);self.primary.isHidden=primary.isEmpty
     self.primary.isEnabled = !primary.isEmpty
-    self.secondary.title=secondary ?? "";self.secondary.isHidden=secondary==nil
+    self.secondary.title=L(secondary ?? "");self.secondary.isHidden=secondary==nil
     progress.isHidden = !working;progress.isIndeterminate=working
     status.isHidden = !working;status.stringValue=""
     if working {progress.startAnimation(nil)} else {progress.stopAnimation(nil)}

@@ -17,6 +17,7 @@ struct WindowUpdate {
 }
 
 struct WindowSurface: Equatable {
+  static let dockID: CGWindowID = .max - 1
   let id: CGWindowID
   /// Overlay coordinates: origin at the bottom-left of the primary screen.
   let frame: CGRect
@@ -43,24 +44,41 @@ struct WindowSurface: Equatable {
 /// Polls the on-screen window list: a few times a second when nothing moves, every frame while something does.
 final class WindowTracker {
   private let suppliedWindowList: ((CFTimeInterval) -> CFArray?)?
+  private var cachedList:[ListedWindow]=[]
+  private var cachedListAt:CFTimeInterval = -.infinity
   init(windowList: ((CFTimeInterval) -> CFArray?)? = nil) {
     suppliedWindowList = windowList
   }
   private func listedWindows(now: CFTimeInterval) -> [ListedWindow] {
-    if let suppliedWindowList { return ListedWindow.all(in: suppliedWindowList(now)) }
-    return Self.windowList(now: now)
+    if now==cachedListAt {return cachedList}
+    cachedListAt=now
+    if let suppliedWindowList {
+      cachedList=ListedWindow.all(in:suppliedWindowList(now)).filter{!Self.ignoredOwners.contains($0.owner ?? "")}
+    } else {
+      cachedList=Self.windowList(now:now)
+    }
+    return cachedList
   }
   /// The display tracked, in the window list's global coordinates: origin at the top left of the primary display.
   var screen: CGRect = .zero
   var menuBarHeight: CGFloat = 0
+  /// Camera-housing exclusion in points, not the ordinary desktop menu bar.
+  var safeAreaTop: CGFloat = 0
   /// The primary display's height, which turns AppKit's coordinates into the window list's.
   var primaryHeight: CGFloat = 0
+  /// Measured with ScreenCaptureKit in the sandboxed build, in window-list coordinates.
+  var publicDockShelf: CGRect?
 
   private let ownPID = ProcessInfo.processInfo.processIdentifier
   private let maxLayer = Int(CGWindowLevelForKey(.screenSaverWindow))
   private let dockLevel = Int(CGWindowLevelForKey(.dockWindow))
   /// CursorUIViewService draws the input source badge next to the text caret.
-  private let ignoredOwners: Set<String> = ["Window Server", "CursorUIViewService"]
+  // Cursor/input and computer-control marker windows can be transparent but
+  // still report alpha=1, normal window level and a 126-point square frame.
+  // They are neither physical ledges nor occluders. Keep the main app windows.
+  private static let ignoredOwners: Set<String> = [
+    "Window Server", "CursorUIViewService", "ChatGPT Computer Use", "Codex Computer Use",
+  ]
   /// The Dock's windows (the Dock itself, the ⌘Tab switcher) hide snow behind them but don't collect any.
   private let coverOnlyOwners: Set<String> = ["Dock"]
   private var previous: [WindowSurface] = []
@@ -86,6 +104,27 @@ final class WindowTracker {
   private var queried = false
   func hasPresentationTransition(now: CFTimeInterval) -> Bool { now < presentationUntil }
   var hasDepartingWindows: Bool { !leaving.isEmpty }
+  var departingWindowIDs:Set<CGWindowID> {Set(leaving.keys)}
+  /// Prepare before the click, using already-polled geometry. A global mouse
+  /// monitor can be delivered after another app has started its Genie animation.
+  /// Hovering affects decoration only, never the physical ledge or deposits.
+  func decorationDepartures(at location:CGPoint? = nil)->Set<CGWindowID> {
+    var ids=departingWindowIDs
+    let global=location ?? pointer
+    let local=CGPoint(x:global.x-screen.minX,y:screen.maxY-global.y)
+    guard let index=covers.firstIndex(where:{$0.contains(local)}),index<coverIDs.count,
+      let frame=windowFrames[coverIDs[index]] else {return ids}
+    let dx=local.x-frame.minX,dy=frame.maxY-local.y
+    if (25...68).contains(dx) && (9...52).contains(dy) {ids.insert(coverIDs[index])}
+    return ids
+  }
+  func beginMinimizing(_ id:CGWindowID,now:CFTimeInterval) {
+    leaving[id]=now+1.2;presentationUntil=max(presentationUntil,now+0.65)
+  }
+  func noteMouseDown(at point:CGPoint,now:CFTimeInterval)->Bool {
+    guard let id=minimizeButton(at:point,now:now) else {return false}
+    beginMinimizing(id,now:now);return true
+  }
   private var pressedMinimize: CGWindowID?
   private var buttonDown = false
   /// When a modifier of a window shortcut was last seen held.
@@ -245,13 +284,16 @@ final class WindowTracker {
   private func watchForMinimize(now: CFTimeInterval) -> Bool {
     if !leaving.isEmpty { leaving = leaving.filter { $0.value > now } }
     var started = false
-    let down = NSEvent.pressedMouseButtons & 1 != 0
+    let down = CGEventSource.buttonState(.combinedSessionState,button:.left)
     if down && !buttonDown {
       pressedMinimize = minimizeButton(at: pointer, now: now)
+      if let id=pressedMinimize {beginMinimizing(id,now:now);started=true}
     } else if !down && buttonDown, let id = pressedMinimize {
       if minimizeButton(at: pointer, now: now) == id {
-        leaving[id] = now + 1
+        beginMinimizing(id,now:now)
         started = true
+      } else {
+        leaving.removeValue(forKey:id)
       }
       pressedMinimize = nil
     }
@@ -267,7 +309,7 @@ final class WindowTracker {
       // ⌥⌘M minimizes all of the app's windows.
       for entry in flags.contains(.maskAlternate) ? windows : Array(windows.prefix(1)) {
         guard let id = entry.id, leaving[id] == nil else { continue }
-        leaving[id] = now + 1
+        beginMinimizing(id,now:now)
         started = true
       }
     }
@@ -290,7 +332,10 @@ final class WindowTracker {
     else { return nil }
     let dx = point.x - bounds.minX
     let dy = point.y - bounds.minY
-    return (9...33).contains(dy) && abs(dx - dy - 23) <= 7 ? id : nil
+    // Traffic lights retain a horizontal inset independently of toolbar
+    // height (Safari, Finder and Chromium use different title-bar layouts).
+    // Tying x to y misses the real button and detects only the later geometry.
+    return (9...52).contains(dy) && (25...68).contains(dx) ? id:nil
   }
 
   /// The modifiers of the shortcuts that close, hide, minimize or zoom windows (⌘W, ⌘H, ⌘M, ⌃⌘F, fn F); Shift and
@@ -322,8 +367,13 @@ final class WindowTracker {
 
   /// Whether the watched window left the place the last poll found it, by a look at it alone: a fraction of the
   /// cost of the whole window list, and like the list, it follows the window as its Space slides.
-  private func watchedMoved() -> Bool {
-    guard let watched, let bounds = Self.listedBounds(of: watched.id) else { return false }
+  private func watchedMoved(now:CFTimeInterval) -> Bool {
+    guard let watched else {return false}
+    // Full-screen detection also takes a census. Reuse that recent geometry
+    // instead of making a second synchronous WindowServer round trip.
+    let recent: CGRect? = now>=cachedListAt && now-cachedListAt<0.1
+      ? cachedList.first(where:{$0.id == watched.id})?.bounds:nil
+    guard let bounds=recent ?? Self.listedBounds(of:watched.id) else {return false}
     return abs(bounds.minX - screen.minX - watched.frame.minX) > 0.5
       || abs(screen.maxY - bounds.maxY - watched.frame.minY) > 0.5
   }
@@ -332,7 +382,7 @@ final class WindowTracker {
     // support, probe a still window at most 10 Hz until movement wakes the tracker.
     guard now - lastFallbackProbe >= 0.1 else { return false }
     lastFallbackProbe = now
-    return watchedMoved()
+    return watchedMoved(now:now)
   }
 
   /// Where the window list puts one window, in its own coordinates.
@@ -398,6 +448,10 @@ final class WindowTracker {
 
   /// The Dock's shelf while it is out, nil while it is away or leaving.
   private func dockShelf(now: CFTimeInterval) -> CGRect? {
+    if let shelf = publicDockShelf {
+      dockShownAt = nil
+      return shelf
+    }
     guard let reserved = Dock.reserved, abs(reserved.maxY - screen.maxY) < 2 else {
       dockShownAt = nil
       return nil
@@ -437,7 +491,7 @@ final class WindowTracker {
       else { return nil }
       return entry.bounds
     }
-    return FullScreenDetection.coversDisplay(screen, windows: frames)
+    return FullScreenDetection.coversDisplay(screen, windows: frames, safeAreaTop: safeAreaTop)
   }
 
   /// Whether Mission Control or App Exposé shows on this display.
@@ -534,6 +588,7 @@ final class WindowTracker {
     let list = ListedWindow.all(
       in: CGWindowListCopyWindowInfo(
         [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID))
+      .filter { !ignoredOwners.contains($0.owner ?? "") }
     shared = (now, list)
     WindowChanges.shared.observe(
       Set(
@@ -597,8 +652,7 @@ final class WindowTracker {
       guard let pid = entry.pid, pid != ownPID,
         let layer = entry.layer, layer >= 0, layer < maxLayer,
         var bounds = entry.bounds,
-        let alpha = entry.alpha, alpha > 0.3,
-        !ignoredOwners.contains(entry.owner ?? "")
+        let alpha = entry.alpha, alpha > 0.3
       else { continue }
       let id = entry.id ?? 0
       if queried, layer == 0, id != 0 {
@@ -625,6 +679,7 @@ final class WindowTracker {
       let owner = entry.owner ?? ""
       let shelf = owner == "Dock" && layer == dockLevel
       if shelf {
+        if dockOut { continue }
         if fullScreenInView {
           sinkingDock = id
           continue
@@ -659,8 +714,8 @@ final class WindowTracker {
       if layer == 0 && !fading && id != 0 { frames[id] = frame }
       let coverOnly = coverOnlyOwners.contains(owner) && !shelf
       if layer < Int(CGWindowLevelForKey(.popUpMenuWindow)),
-        roomAbove && onScreen && (layer == 0 || !fills) && !coverOnly && !fading && bounds.width >= 80
-        && bounds.height >= 40, id != 0,
+        roomAbove && onScreen && (layer == 0 || !fills) && !coverOnly && !fading
+        && bounds.width >= (shelf ? 32 : 80) && bounds.height >= (shelf ? 10 : 40), id != 0,
         shelf || !isCard(id, bounds, into: &checked)
       {
         // Search bars like Spotlight are capsules: low and wide, with fully rounded ends.
@@ -677,7 +732,7 @@ final class WindowTracker {
         if layer > 0 && !shelf { panels[id] = panelsShownAt[id] ?? now }
         surfaces.append(
           WindowSurface(
-            id: id,
+            id: shelf ? WindowSurface.dockID : id,
             frame: frame,
             blockers: blockers.filter { $0.intersects(region) },
             cornerRadius: radius,
@@ -688,7 +743,7 @@ final class WindowTracker {
       blockers.append(frame)
     }
     if !dockOut { dockShownAt = nil }
-    return exposing ? [] : surfaces
+    return exposing ? surfaces.filter(\.isDock) : surfaces
   }
 
   /// Stage Manager shows the windows of other stages as small tilted cards: the list gives the box around a card,
@@ -1114,8 +1169,12 @@ private enum Dock {
 
   /// The room a Dock of the current icon size keeps when it stays out.
   static var height: CGFloat {
+    #if APP_STORE
+    return 72 // Only a search band here; the actual shelf comes from public capture.
+    #else
     let tile = UserDefaults(suiteName: "com.apple.dock")?.double(forKey: "tilesize") ?? 0
     return (tile > 0 ? tile : 48) * 86 / 60
+    #endif
   }
 
   /// The visible shelf within the room the Dock keeps: it floats a few points above the screen edge.

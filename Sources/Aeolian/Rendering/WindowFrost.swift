@@ -57,7 +57,7 @@ final class WindowFrost {
         details: SIMD4(radius, Float(seed), protectsControls ? 1 : 0, 0))
       encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
       encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
-      encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+      encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4,instanceCount:4)
     }
   }
 
@@ -66,9 +66,14 @@ final class WindowFrost {
   using namespace metal;
   struct FrostUniforms { float2 size; float amount; uint index; float4 frame; float4 details; };
   struct FrostVertex { float4 position [[position]]; float2 point; };
-  vertex FrostVertex frostVertex(uint id [[vertex_id]], constant FrostUniforms &u [[buffer(0)]]) {
+  vertex FrostVertex frostVertex(uint id [[vertex_id]],uint side [[instance_id]], constant FrostUniforms &u [[buffer(0)]]) {
     float2 corner=float2(id&1,id>>1);
-    float2 p=mix(u.frame.xy,u.frame.zw,corner);
+    float4 rect=u.frame;
+    float band=min(max(28.0,u.details.x+1.0),min(rect.z-rect.x,rect.w-rect.y)*0.5);
+    if(side==0)rect.z=rect.x+band;
+    else if(side==1)rect.x=rect.z-band;
+    else {rect.x+=band;rect.z-=band;if(side==2)rect.w=rect.y+band;else rect.y=rect.w-band;}
+    float2 p=mix(rect.xy,rect.zw,corner);
     return {float4(p/u.size*2-1,0,1),p};
   }
   float frostDistance(float2 p,float4 rect,float radius) {

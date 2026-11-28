@@ -10,14 +10,18 @@ struct AtmospherePreset: Codable, Equatable, Identifiable {
   var wind: Double
   var cloudCoverage: Double = 0
   var temperature: Double = 0
+  var fireworks: Bool = false
+  var fireworkMode:FireworkMode = .random
 
   var scene: WeatherScene {
-    var scene = WeatherScene(primary: weather, stacked: drift, wildlife: wildlife)
+    var scene = WeatherScene(primary: weather == .fireworks ? .none : weather, stacked: drift, wildlife: wildlife)
+    scene.fireworks = fireworks || weather == .fireworks
+    scene.fireworkMode = fireworkMode
     scene.manualCloudCover = Float(cloudCoverage / 100); scene.clouds = Float(cloudCoverage / 100)
     scene.manualTemperature = Float(SurfaceTemperature.clamp(temperature, for: weather))
     return scene
   }
-  var icon: WeatherEffect { weather != .none ? weather : drift ?? wildlife ?? (temperature < 0 ? .snow : temperature > 0 ? .sunlight : .none) }
+  var icon: WeatherEffect { weather != .none ? weather : drift ?? wildlife ?? (fireworks ? .fireworks : temperature < 0 ? .snow : temperature > 0 ? .sunlight : .none) }
   var isValid: Bool {
     icon != .none && !weather.isStacked && (drift == nil || WeatherEffect.seasonal.contains(drift!))
       && (wildlife == nil || WeatherEffect.wildlife.contains(wildlife!))
@@ -30,7 +34,7 @@ struct AtmospherePreset: Codable, Equatable, Identifiable {
       drift: Preferences.manualScene.stacked, wildlife: Preferences.manualScene.wildlife,
       intensity: Preferences.snowfall.rawValue, wind: Preferences.manualWindSpeed,
       cloudCoverage: (Double(Preferences.manualScene.manualCloudCover ?? 0) * 100).rounded(),
-      temperature: Preferences.manualTemperature)
+      temperature: Preferences.manualTemperature, fireworks: Preferences.manualScene.fireworks, fireworkMode:Preferences.manualScene.fireworkMode)
   }
 }
 
@@ -61,6 +65,8 @@ final class AtmosphereLibrary {
     return records.prefix(200).compactMap { record in
       var record = record
       if record["temperature"] == nil { record["temperature"] = 0 }
+      if record["fireworks"] == nil { record["fireworks"] = false }
+      if record["fireworkMode"] == nil {record["fireworkMode"] = "random"}
       if record["cloudCoverage"] == nil {
         record["cloudCoverage"] = (record["weather"] as? String).flatMap(WeatherEffect.init(rawValue:))?.defaultCloudCoverage ?? 0
       }

@@ -38,13 +38,25 @@ let smokeShaderSource = """
           divergence=(spare[i+1].x-spare[i-1].x+spare[i+w].y-spare[i-w].y)/(2.0*u.shape.z);
       pressure[i]=0;pressure[n+i]=0;pressure[2*n+i]=divergence;
   }
-  kernel void smokeJacobi(constant SmokeParams &u [[buffer(0)]],device float *pressure [[buffer(4)]],
-      constant uint &iteration [[buffer(5)]],uint2 p [[thread_position_in_grid]]) {
-      uint w=uint(u.shape.x),h=uint(u.shape.y),n=w*h,i=p.y*w+p.x;
-      if(p.x==0 || p.y==0 || p.x==w-1 || p.y==h-1)return;
+  kernel void smokeJacobiPair(constant SmokeParams &u [[buffer(0)]],device float *pressure [[buffer(4)]],
+      constant uint &iteration [[buffer(5)]],uint2 tile [[threadgroup_position_in_grid]],
+      uint2 local [[thread_position_in_threadgroup]]) {
+      uint w=uint(u.shape.x),h=uint(u.shape.y),n=w*h;
       uint from=(iteration&1u)*n,to=(1u-(iteration&1u))*n;
-      pressure[to+i]=(pressure[from+i-1]+pressure[from+i+1]+pressure[from+i-w]+pressure[from+i+w]
-          -pressure[2*n+i]*u.shape.z*u.shape.z)*0.25;
+      // A 12 by 12 output tile needs two cells of halo for two iterations.
+      int2 p=int2(tile)*12+int2(local)-2;
+      uint k=local.y*16+local.x;
+      bool interior=all(p>0) && p.x<int(w)-1 && p.y<int(h)-1;
+      uint i=interior ? uint(p.y)*w+uint(p.x):0;
+      threadgroup float old[256], next[256];
+      old[k]=interior ? pressure[from+i]:0;
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      float divergence=interior ? pressure[2*n+i]*u.shape.z*u.shape.z:0;
+      bool innerHalo=all(local>0u) && all(local<15u);
+      next[k]=interior && innerHalo ? (old[k-1]+old[k+1]+old[k-16]+old[k+16]-divergence)*0.25:0;
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      if(interior && all(local>=2u) && all(local<14u))
+          pressure[to+i]=(next[k-1]+next[k+1]+next[k-16]+next[k+16]-divergence)*0.25;
   }
   kernel void smokeProject(constant SmokeParams &u [[buffer(0)]],device float4 *cells [[buffer(2)]],
       device const float4 *spare [[buffer(3)]],device const float *pressure [[buffer(4)]],uint2 p [[thread_position_in_grid]]) {

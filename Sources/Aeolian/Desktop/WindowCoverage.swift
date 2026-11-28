@@ -3,9 +3,19 @@ import Foundation
 /// Computes the union, so overlapping windows never count the same screen pixels twice.
 enum WindowCoverage {
   static func hasMaximizedWindow(screen: CGRect, top: CGFloat, windows: [CGRect]) -> Bool {
-    windows.contains { frame in
-      frame.width >= screen.width*0.90 && frame.height >= top*0.80
-        && abs(frame.maxY-top) <= 5 && frame.intersects(screen)
+    hasMaximizedWindow(in: CGRect(x: screen.minX, y: screen.minY, width: screen.width,
+      height: max(0, top - screen.minY)), windows: windows)
+  }
+  static func hasMaximizedWindow(in workingArea: CGRect, windows: [CGRect]) -> Bool {
+    maximizedWindow(in: workingArea, windows: windows) != nil
+  }
+  static func maximizedWindow(in workingArea: CGRect, windows: [CGRect]) -> CGRect? {
+    guard workingArea.width > 0, workingArea.height > 0 else { return nil }
+    let tolerance = max(12, workingArea.height * 0.02)
+    return windows.first { frame in
+      let coverage = frame.intersection(workingArea)
+      return !coverage.isNull && coverage.width >= workingArea.width * 0.90
+        && coverage.height >= workingArea.height * 0.93 && frame.maxY >= workingArea.maxY-tolerance
     }
   }
   static func fraction(of screen: CGRect, windows: [CGRect]) -> CGFloat {

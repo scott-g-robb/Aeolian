@@ -18,6 +18,7 @@ final class ScreenSnow {
   private var exiting = false
   private let renderer: Renderer
   private let reflection: ScreenReflection
+  private let dockCapture = DockShelfCapture()
   private var placementTimer: Timer?
   private var coveredGeometryCheck: CFTimeInterval = -1
   private let occlusionMask = WindowOcclusionMask()
@@ -78,6 +79,7 @@ final class ScreenSnow {
   private var slideFrameAt: CFTimeInterval = 0
   /// Looks for the desktop sliding back in while a full-screen app hides the snow.
   private let snowOnWindows: () -> Bool
+  private let fullScreenSpaceShowing: (CGDirectDisplayID) -> Bool
   private var asleep = false
   /// Asks for the snow to be woken or put to rest again.
   var activityChanged: () -> Void = {}
@@ -196,13 +198,18 @@ final class ScreenSnow {
     return reflection.status
   }
 
-  var isCapturingReflections: Bool { reflection.isCapturing }
+  var isCapturingReflections: Bool { reflection.isCapturing || dockCapture.isCapturing }
+  var soundEvent:(EffectSoundEvent)->Void {
+    get {renderer.soundEvent}
+    set {renderer.soundEvent=newValue}
+  }
   var frameCounts: (delivered: Int, presented: Int, geometryQueries: Int) {
     (frameClock?.deliveredFrames ?? 0, frameClock?.presentedFrames ?? 0, tracker.queryCount)
   }
   var profileTimings: (input: Double, simulation: Double, encode: Double, particles: Int) {
     (renderer.profileInput, renderer.profileSimulation, renderer.profileEncode, renderer.weather.particleCount)
   }
+  var profileGPUTime: Double { renderer.profileGPUTime }
   var profileWaterDepth: Float { renderer.weather.water.map(\.top).max() ?? 0 }
   func refreshCapturePermission() {
     guard !reflection.isCapturing else { return }
@@ -226,6 +233,7 @@ final class ScreenSnow {
   }
 
   init?(screen: NSScreen, device: MTLDevice, tracker: WindowTracker = WindowTracker(),
+    fullScreenSpaceShowing: @escaping (CGDirectDisplayID) -> Bool = { Spaces.fullScreen(on: $0)?.showing ?? false },
     snowOnWindows: @escaping () -> Bool) {
     guard let displayID = screen.displayID else { return nil }
     let simulation = SnowSimulation(
@@ -243,6 +251,7 @@ final class ScreenSnow {
       return nil
     }
     self.snowOnWindows = snowOnWindows
+    self.fullScreenSpaceShowing = fullScreenSpaceShowing
     self.tracker = tracker
     self.displayID = displayID
     self.screen = screen
@@ -274,6 +283,10 @@ final class ScreenSnow {
     backgroundFog.window.showsInScreenshots = Preferences.showInScreenshots
     renderer.backgroundFogOverlay = backgroundFog
     view = Self.makeView(device: device, size: screen.frame.size)
+    dockCapture.failed = { [weak self] error in
+      ScreenshotAccess.shared.invalidateIfDenied(error)
+      self?.reflection.captureStopped(with: error)
+    }
     tracker.usesSnapshotReflections = reflection.enabled || reflection.fogBloomEnabled || reflection.heatRefractionEnabled
 
     renderer.cursorLocation = { [unowned window] in
@@ -284,10 +297,17 @@ final class ScreenSnow {
       // Behind the windows the snow still settles on them: what lies on a window's top edge is above it, in
       // plain view.
       let onWindows = snowOnWindows()
+      #if APP_STORE
+      dockCapture.refresh(displayID: displayID, now: now,
+        enabled: active && !asleep && !covered && onWindows && renderer.hasDockDeposition
+          && !reflection.stoppedByUser)
+      tracker.publicDockShelf = dockCapture.frame
+      #endif
       let panels = AeolianPanelPresentation.visibleFrames.map { $0.offsetBy(dx: -self.screen.frame.minX, dy: -self.screen.frame.minY) }
       if panels != panelFrames { panelFrames = panels; updatePlacement() }
       let update = tracker.poll(now: now, eager: NSEvent.pressedMouseButtons != 0,
         frameInterval: (renderer.hasFog || renderer.hasWater) ? 1/Double(renderer.presentationFrameRate) : 1.0/62)
+      renderer.setDepartingWindows(tracker.decorationDepartures(),now:now)
       let geometryChanged = geometryRevision != tracker.geometryRevision
       if geometryChanged {
         updatePlacement()
@@ -363,7 +383,7 @@ final class ScreenSnow {
       DisplayActivity(awake: !asleep, fullScreen: covered, visible: false, fading: false)
         .pollsWindows
     else { return }
-    let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
+    let timer = Timer(timeInterval: 1.0/60, repeats: true) { [weak self] _ in
       guard let self, !asleep, !covered, renderingPaused else { return }
       // Drawing can stop before the full-screen Space finishes its transition.
       checkCovered()
@@ -377,10 +397,16 @@ final class ScreenSnow {
       if let update = tracker.poll(now: CACurrentMediaTime(), eager: false) {
         renderer.updateWindows(update, onWindows: snowOnWindows())
       }
-      if renderer.frostAmount > 0.001 && geometryRevision != tracker.geometryRevision { wake() }
+      if renderer.setDepartingWindows(tracker.decorationDepartures(),now:CACurrentMediaTime()) {wake()}
+      if geometryRevision != tracker.geometryRevision {
+        geometryRevision=tracker.geometryRevision
+        renderer.setCoverFrames(tracker.covers.map{SIMD4(Float($0.minX),Float($0.minY),Float($0.maxX),Float($0.maxY))},ids:tracker.coverIDs)
+        renderer.desktopMoved(now:CACurrentMediaTime())
+        if renderer.frostAmount > 0.001 || renderer.hasFog || renderer.hasHeat {wake()}
+      }
       updatePlacement()
     }
-    timer.tolerance = 0.06
+    timer.tolerance = 0.003
     RunLoop.main.add(timer, forMode: .common)
     placementTimer = timer
   }
@@ -417,6 +443,7 @@ final class ScreenSnow {
   func setActive(_ active: Bool, asleep: Bool) {
     self.asleep = asleep
     self.active = active
+    if !active || asleep || covered { dockCapture.stop(); tracker.publicDockShelf = nil }
     if asleep || covered {
       placementTimer?.invalidate()
       placementTimer = nil
@@ -461,6 +488,12 @@ final class ScreenSnow {
     renderingPaused = false
     renderer.resetClock()
   }
+  func noteMinimizeMouseDown(now:Double) {
+    let mouse=NSEvent.mouseLocation
+    if tracker.noteMouseDown(at:CGPoint(x:mouse.x,y:tracker.primaryHeight-mouse.y),now:now) {
+      renderer.setDepartingWindows(tracker.departingWindowIDs,now:now);wake()
+    }
+  }
 
   func beginExit(duration: Double) {
     exiting = true; following = false; alphaTarget = 0
@@ -483,9 +516,11 @@ final class ScreenSnow {
 
   private func updatePlacement() {
     let local = CGRect(origin: .zero, size: screen.frame.size)
-    let maximized = !tracker.fullScreenInView && WindowCoverage.hasMaximizedWindow(
-      screen: local, top: screen.visibleFrame.maxY-screen.frame.minY, windows: tracker.applicationFrames)
-    renderer.setBirthDepth(behind: maximized, calm: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    let workingArea = screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
+    let maximized = tracker.fullScreenInView ? nil : WindowCoverage.maximizedWindow(
+      in: workingArea, windows: tracker.applicationFrames)
+    renderer.foregroundWindow = maximized
+    renderer.setBirthDepth(behind: maximized != nil, calm: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     // Depth is a user choice, never a consequence of window coverage, zoom,
     // restoration or a transient presentation transform. Changing the whole
     // overlay's level makes existing particles teleport across real windows.
@@ -525,7 +560,7 @@ final class ScreenSnow {
     if now - exposedSeenAt >= 0.15 {
       exposedSeenAt = now
       let previouslyCovered = covered
-      checkCovered()
+      checkCovered(now:now)
       if covered != previouslyCovered { activityChanged() }
       if covered { return }
     }
@@ -553,13 +588,12 @@ final class ScreenSnow {
   }
 
   /// The overlays sit in a Space of their own that shows over every other, full-screen apps' too.
-  private func checkCovered() {
-    let now = CACurrentMediaTime()
+  private func checkCovered(now:Double = CACurrentMediaTime()) {
     let was = covered
     let wasFullScreen = fullScreenCurrent
     fullScreenCurrent =
       !overFullScreen
-      && ((Spaces.fullScreen(on: displayID)?.showing ?? false)
+      && (fullScreenSpaceShowing(displayID)
         || tracker.geometryShowsFullScreen(now: now))
     if fullScreenCurrent && !wasFullScreen && !was { coverAfter = now + 0.2 }
     exposed = fullScreenCurrent && (now < coverAfter || tracker.missionControlShows(now: now))
@@ -719,6 +753,7 @@ final class ScreenSnow {
 
   func close() {
     placementTimer?.invalidate()
+    dockCapture.stop()
     reflection.stop()
     active = false
     renderingPaused = true
@@ -737,6 +772,7 @@ final class ScreenSnow {
       x: frame.minX, y: primaryHeight - frame.maxY, width: frame.width, height: frame.height)
     tracker.primaryHeight = primaryHeight
     tracker.menuBarHeight = frame.maxY - screen.visibleFrame.maxY
+    tracker.safeAreaTop = screen.safeAreaInsets.top
     let menuInset = max(
       tracker.menuBarHeight, screen.safeAreaInsets.top, NSStatusBar.system.thickness)
     renderer.contentTop = Float(frame.height - menuInset)

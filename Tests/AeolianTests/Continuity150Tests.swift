@@ -6,6 +6,23 @@ import XCTest
 @testable import Aeolian
 
 final class Continuity150Tests: XCTestCase {
+  @MainActor func testQueuedMetalKitCallbacksNeverPullDrawablesFromANativeLinkedLayer() throws {
+    _ = NSApplication.shared
+    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    let view = MTKView(frame: CGRect(x: 0, y: 0, width: 240, height: 160), device: device)
+    Renderer.fitDrawable(of: view)
+    let renderer = try Renderer(device: device, pixelFormat: .bgra8Unorm,
+      simulation: SnowSimulation(width: 240, height: 160, snowfall: .steady))
+    view.delegate = renderer
+    let clock = try XCTUnwrap(NativeFrameClock(view: view, renderer: renderer))
+    defer { clock.invalidate(); view.delegate = nil }
+    let elapsed = renderer.weather.elapsed
+    for _ in 0..<3 { view.draw(); renderer.draw(in: view) }
+    XCTAssertEqual(renderer.weather.elapsed, elapsed, "Unsolicited callbacks must not step or acquire a drawable")
+    clock.invalidate()
+    view.draw(); renderer.draw(in: view)
+    XCTAssertEqual(renderer.weather.elapsed, elapsed, "Queued callbacks remain harmless after invalidation")
+  }
   private let away = SIMD2<Float>(-1000, -1000)
 
   func testFreezingUsesActualTemperatureAndThawsGradually() {
@@ -285,7 +302,12 @@ final class Continuity150Tests: XCTestCase {
     defer { controller.menuOpened() }
     func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
     func page() throws -> SetupPageView {
-      try XCTUnwrap(NSApp.windows.compactMap { $0.isVisible ? $0.contentView as? SetupPageView : nil }.first)
+      let deadline = ProcessInfo.processInfo.systemUptime + 2
+      while ProcessInfo.processInfo.systemUptime < deadline {
+        if let page = NSApp.windows.compactMap({ $0.isVisible ? $0.contentView as? SetupPageView : nil }).first { return page }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+      }
+      return try XCTUnwrap(NSApp.windows.compactMap { $0.isVisible ? $0.contentView as? SetupPageView : nil }.first)
     }
     try page().next.performClick(nil); wait(0.3)
     try page().next.performClick(nil); wait(0.3)

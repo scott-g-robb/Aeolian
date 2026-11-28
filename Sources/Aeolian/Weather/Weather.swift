@@ -2,7 +2,7 @@ import Foundation
 
 enum WeatherEffect: String, CaseIterable, Codable {
   case none, snow, leaves, rain, drizzle, storm, lightning, sleet, hail, mist, clouds, sunlight,
-    fireflies
+    fireflies, fireworks
   case cherryBlossoms, dandelionSeeds, rosePetals, mapleSeeds, cottonwood, butterflies, birds
 
   var title: String {
@@ -20,6 +20,7 @@ enum WeatherEffect: String, CaseIterable, Codable {
     case .clouds: "Cloud Wisps"
     case .sunlight: "Sunbeams"
     case .fireflies: "Fireflies"
+    case .fireworks: "Fireworks"
     case .cherryBlossoms: "Cherry Blossoms"
     case .dandelionSeeds: "Dandelions"
     case .rosePetals: "Rose Petals"
@@ -44,6 +45,7 @@ enum WeatherEffect: String, CaseIterable, Codable {
     case .clouds: "cloud"
     case .sunlight: "sun.max"
     case .fireflies: "sparkles"
+    case .fireworks: "party.popper"
     case .cherryBlossoms, .rosePetals: "camera.macro"
     case .dandelionSeeds, .cottonwood: "wind"
     case .mapleSeeds: "leaf"
@@ -111,10 +113,15 @@ struct WeatherSnapshot: Decodable, Equatable {
   var windGust: Double? = nil
   /// Rounded, in-memory coordinate for seasonal timing; never persisted.
   var latitude: Double? = nil
+  /// Existing reverse-geocoding context, held in memory for local celebrations.
+  var countryCode: String? = nil
+  var timeZoneIdentifier: String? = nil
   var alerts: [LocalWeatherAlert] = []
   var alertsAvailable = false
   var precipitationRate: Double {
-    precipitationUnit == "mm/h" ? precipitation : precipitation * 3600 / (interval ?? 900)
+    let rate = precipitationUnit == "mm/h" ? precipitation : precipitation * 3600 / (interval ?? 900)
+    // Discard traces that would round to zero on the metric weather card.
+    return rate.isFinite && rate >= 0.05 ? rate : 0
   }
 
   enum CodingKeys: String, CodingKey {
@@ -144,20 +151,34 @@ struct WeatherSnapshot: Decodable, Equatable {
   }
 
   var effect: WeatherEffect {
-    if let preferredEffect, !preferredEffect.isStacked { return preferredEffect }
+    if let preferredEffect, !preferredEffect.isStacked {
+      switch preferredEffect {
+      case .clouds, .sunlight, .none: return measuredRain ?? preferredEffect
+      case .rain, .drizzle, .storm, .sleet: return precipitationRate > 0 ? preferredEffect : .clouds
+      default: break
+      }
+      return preferredEffect
+    }
     // Precipitation takes precedence over wind: a windy snowstorm should still snow.
     switch weatherCode {
     case 71, 73, 75, 77, 85, 86: return .snow
-    case 56, 57, 66, 67: return .sleet
-    case 51, 53, 55: return .drizzle
-    case 61, 63, 65, 80, 81, 82: return .rain
+    case 56, 57, 66, 67: return precipitationRate > 0 ? .sleet : .clouds
+    case 51, 53, 55: return precipitationRate > 0 ? .drizzle : .clouds
+    case 61, 63, 65, 80, 81, 82: return precipitationRate > 0 ? .rain : .clouds
     case 95: return .lightning
     case 96, 99: return .hail
     case 45, 48: return .mist
     default: break
     }
+    if let measuredRain { return measuredRain }
     if weatherCode == 3 { return .clouds }
     return isDay == 1 ? .sunlight : .none
+  }
+
+  private var measuredRain: WeatherEffect? {
+    let rate = precipitationRate
+    guard rate > 0 else { return nil }
+    return rate < 0.7 ? .drizzle : .rain
   }
 
   var intensity: Snowfall {
@@ -262,6 +283,9 @@ enum WeatherAPI {
   }
 
   static func url(latitude: Double, longitude: Double) -> URL? {
+    #if APP_STORE
+    return nil // The Store configuration has no free Open-Meteo network endpoint.
+    #else
     guard latitude.isFinite, longitude.isFinite, (-90...90).contains(latitude),
       (-180...180).contains(longitude)
     else { return nil }
@@ -285,6 +309,7 @@ enum WeatherAPI {
       .init(name: "timezone", value: "auto"),
     ]
     return components.url
+    #endif
   }
 }
 
@@ -304,17 +329,24 @@ struct WeatherScene: Equatable {
   var fog: Float = 0
   var fogIsVisibilityDriven = false
   var includesSky = true
+  var celebration: FireworkCelebration? = nil
+  var fireworks = false
+  var fireworkMode:FireworkMode = .random
 
   init(primary: WeatherEffect, stacked: WeatherEffect? = nil, wildlife: WeatherEffect? = nil) {
     self.primary = primary
     self.stacked = stacked
     self.wildlife = wildlife
   }
-  init(weather: WeatherSnapshot, date: Date = Date()) {
+  init(weather: WeatherSnapshot, date: Date = Date(), celebration: FireworkCelebration? = nil) {
+    self.celebration = celebration
+    fireworkMode = .patterns
     primary = weather.effect
     let warnings = weather.activeAlerts(at: date)
     let warningEffects = warnings.compactMap(\.visualEffect)
-    if let effect = warningEffects.first(where: { $0 != .mist }) {
+    if let effect = warningEffects.first(where: {
+      $0 != .mist && ($0 == .lightning || !$0.hasWater || weather.precipitationRate > 0)
+    }) {
       if effect == .lightning || [.clouds, .sunlight, .none].contains(primary) {
         primary = effect
       }
@@ -343,6 +375,9 @@ struct WeatherScene: Equatable {
     sunlight =
       weather.isDay == 1 && fog < 0.45 && ![WeatherEffect.storm, .lightning, .mist].contains(primary)
       ? pow(1 - clouds, 2) * (1 - fog) : 0
+    // Weak shafts look like a barely visible stain rather than sunlight. Keep
+    // live rays for genuinely bright conditions; manual Sunbeams stays full strength.
+    if sunlight < 0.55 { sunlight = 0 }
     strength = dynamics.precipitationStrength
     // Provider observations own the nature selection. UI, alert and activity
     // notifications must not silently re-roll it between weather checks.
@@ -359,9 +394,10 @@ struct WeatherScene: Equatable {
     if [.storm, .lightning, .snow, .sleet, .hail].contains(primary) { stacked = nil; wildlife = nil }
   }
   var summary: String {
-    var names = primary == .none ? (dynamics != nil ? ["Clear night"] : []) : [primary.title]
+    var names = primary == .sunlight && !hasVisibleSunbeams ? []
+      : primary == .none ? (dynamics != nil ? ["Clear night"] : []) : [primary.title]
     if let dynamics, dynamics.cloudCover > 0, primary != .clouds {
-      names.append("Clouds \(Int((dynamics.cloudCover * 100).rounded()))%")
+      names.append(L("Clouds") + " " + Float(dynamics.cloudCover).formatted(.percent.precision(.fractionLength(0)).locale(AppLanguage.current.locale)))
     } else if clouds > 0.05 && primary != .clouds {
       names.append("Clouds")
     }
@@ -369,8 +405,10 @@ struct WeatherScene: Equatable {
     if fog > 0 && primary != .mist { names.append(fogIsVisibilityDriven && fog < 0.3 ? "Haze" : "Fog") }
     if let stacked { names.append(stacked.title) }
     if let wildlife { names.append(wildlife.title) }
-    return names.isEmpty ? "All layers off" : names.joined(separator: " + ")
+    if (celebration != nil || fireworks) && primary != .fireworks { names.append("Fireworks") }
+    return names.isEmpty ? L("All layers off") : names.map { L($0) }.joined(separator: " + ")
   }
+  var hasVisibleSunbeams: Bool { (primary == .sunlight && dynamics == nil) || sunlight > 0.05 }
 }
 
 extension WeatherScene {

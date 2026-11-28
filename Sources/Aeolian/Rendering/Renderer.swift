@@ -41,7 +41,7 @@ final class EffectScene {
     simulation: SnowSimulation, reusing previous: EffectScene? = nil, dropsBehindWindows: Bool = false
   ) throws {
     self.effect = effect
-    self.dropsBehindWindows = dropsBehindWindows && (effect.usesSnowSimulation || effect.hasWater || effect == .hail)
+    self.dropsBehindWindows = dropsBehindWindows && (effect.usesSnowSimulation || effect.hasWater || effect == .hail || effect == .clouds)
     snow = try SnowSceneRenderer(
       device: device, queue: queue, format: format, simulation: simulation, reusing: previous?.snow)
     weather = try WeatherRenderer(
@@ -69,12 +69,17 @@ final class EffectScene {
 }
 
 final class Renderer: NSObject, MTKViewDelegate {
+  /// MetalKit can deliver an already queued timer callback after being paused.
+  /// A linked layer may only consume drawables supplied by CAMetalDisplayLink.
+  weak var displayLinkedView: MTKView?
   private(set) var birthsBehindWindows = false
   func setBirthDepth(behind: Bool, calm: Bool) {
     guard behind != birthsBehindWindows else { return }
     birthsBehindWindows = behind
     setScene(weather.scene, calm: calm)
   }
+  var optimizesHiddenLiquid=true
+  var foregroundWindow: CGRect?
   var cursorLocation: () -> SIMD2<Float> = { SIMD2(-10_000, -10_000) }
   var windowSurfaces: (CFTimeInterval) -> WindowUpdate? = { _ in nil }
   var sceneLight:
@@ -89,6 +94,14 @@ final class Renderer: NSObject, MTKViewDelegate {
   private var coverFrames: [SIMD4<Float>] = []
   private var coverIDs: [UInt32] = []
   private var frostBirths: [UInt32: Double] = [:]
+  private var decorationFade=WindowDecorationFade()
+  private var departingIDs=Set<UInt32>()
+  @discardableResult func setDepartingWindows(_ ids:Set<UInt32>,now:Double)->Bool {
+    let changed=ids != departingIDs
+    let returned=departingIDs.subtracting(ids).intersection(coverIDs)
+    if !returned.isEmpty {decorationFade.update(frames:coverFrames,ids:coverIDs,now:now)}
+    decorationFade.depart(ids,now:now);departingIDs=ids;return changed
+  }
   private var frostState = FrostState()
   private var heatState = HeatState()
   private var heat: SurfaceHeat?
@@ -121,6 +134,12 @@ final class Renderer: NSObject, MTKViewDelegate {
   private var backgroundDrawn = false
   var accumulatesOnWindows = true
   var simulation: SnowSimulation { current.snow.simulation }
+  var hasDockDeposition: Bool {
+    scenes.contains {
+      ($0.snow.simulation.accumulates && ($0.effect.usesSnowSimulation || $0.snow.simulation.hasSnow))
+        || ($0.weather.simulation.accumulates && $0.effect.hasWater)
+    } || frostAmount > 0
+  }
   var weather: WeatherSimulation { current.weather.simulation }
   var effect: WeatherEffect { current.effect }
   var hasContent: Bool { frostState.amount > 0.001 || heatState.amount > 0.001 || scenes.contains { $0.hasContent } }
@@ -166,18 +185,31 @@ final class Renderer: NSObject, MTKViewDelegate {
   }
   private(set) var current: EffectScene
   private(set) var retiring: [EffectScene] = []
-  private var scenes: [EffectScene] = []
+  private var scenes: [EffectScene] = [] {
+    didSet {
+      // Wildlife (including existing flocks and firefly trails) yields as a
+      // whole while a desktop window is maximized. Preserve its simulation.
+      for scene in scenes { scene.weather.quietForeground = birthsBehindWindows }
+      for scene in scenes {scene.weather.simulation.soundEvent=soundEvent}
+    }
+  }
   private(set) var overlays: [EffectScene] = []
+  var soundEvent: (EffectSoundEvent)->Void = {_ in} {
+    didSet {for scene in scenes {scene.weather.simulation.soundEvent=soundEvent}}
+  }
   private var intensity = Snowfall.steady
   private let device: MTLDevice
   private let queue: MTLCommandQueue
   private let format: MTLPixelFormat
   private let semaphore: DispatchSemaphore
   private var lastTime: CFTimeInterval = 0
-  private let profiling = CommandLine.arguments.contains("--profile-visible-storm") || CommandLine.arguments.contains("--profile-visible-fog")
+  private let profiling = CommandLine.arguments.contains("--profile-visible-storm") || CommandLine.arguments.contains("--profile-visible-fog") || CommandLine.arguments.contains("--profile-visible-immersive")
   private(set) var profileInput: Double = 0
   private(set) var profileSimulation: Double = 0
   private(set) var profileEncode: Double = 0
+  private let profileGPU = RenderGPUProfile()
+  var profileGPUTime: Double { profileGPU.total }
+
   private var lastWindows: WindowUpdate?
   private var dockDrawn = false
   private var ambient: (light: SIMD3<Float>, shadowTint: SIMD4<Float>, rim: SIMD4<Float>) = (
@@ -204,7 +236,7 @@ final class Renderer: NSObject, MTKViewDelegate {
   }
 
   func setEffect(_ effect: WeatherEffect, calm: Bool) {
-    let background = birthsBehindWindows && (effect.usesSnowSimulation || effect.hasWater || effect == .hail)
+    let background = birthsBehindWindows && (effect.usesSnowSimulation || effect.hasWater || effect == .hail || effect == .clouds)
     guard effect != current.effect || background != current.dropsBehindWindows else { return }
     let previous = current
     let changingDepth = effect == previous.effect
@@ -286,9 +318,10 @@ final class Renderer: NSObject, MTKViewDelegate {
       current.weather.inheritSky(from: previous.weather)
     }
     let wanted = [description.stacked, description.wildlife,
-      description.fog > 0 && description.primary != .mist ? WeatherEffect.mist : nil].compactMap { $0 }
+      description.fog > 0 && description.primary != .mist ? WeatherEffect.mist : nil,
+      (description.celebration != nil || description.fireworks) && description.primary != .fireworks ? .fireworks : nil].compactMap { $0 }
     func needsReplacement(_ scene: EffectScene) -> Bool {
-      !wanted.contains(scene.effect) || scene.dropsBehindWindows != (birthsBehindWindows && scene.effect.usesSnowSimulation)
+      !wanted.contains(scene.effect) || scene.dropsBehindWindows != (birthsBehindWindows && (scene.effect.usesSnowSimulation || scene.effect == .clouds))
     }
     for outgoing in overlays where needsReplacement(outgoing) {
       if outgoing.hasContent {
@@ -299,7 +332,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     overlays.removeAll(where: needsReplacement)
     for effect in wanted where !overlays.contains(where: { $0.effect == effect }) {
       let next: EffectScene
-      let background = birthsBehindWindows && effect.usesSnowSimulation
+      let background = birthsBehindWindows && (effect.usesSnowSimulation || effect == .clouds)
       if let index = retiring.firstIndex(where: { $0.effect == effect && $0.dropsBehindWindows == background }) {
         next = retiring.remove(at: index)
         next.resume()
@@ -330,6 +363,8 @@ final class Renderer: NSObject, MTKViewDelegate {
       layer.strength = overlay.effect == .mist ? description.fog : description.overlayStrength
       layer.fog = overlay.effect == .mist ? description.fog : 0
       layer.includesSky = false
+      layer.celebration = overlay.effect == .fireworks ? description.celebration : nil
+      layer.fireworkMode = description.fireworkMode
       overlay.weather.simulation.scene = layer
       overlay.weather.simulation.density = weather.density
       overlay.weather.simulation.reducedMotion = calm
@@ -374,7 +409,8 @@ final class Renderer: NSObject, MTKViewDelegate {
   }
   func setCoverFrames(_ frames: [SIMD4<Float>], ids: [UInt32] = []) {
     let now = CACurrentMediaTime()
-    frostBirths = Dictionary(uniqueKeysWithValues: ids.map { ($0, frostBirths[$0] ?? now) })
+    decorationFade.update(frames:frames,ids:ids,now:now)
+    frostBirths = Dictionary(uniqueKeysWithValues: decorationFade.snapshot(now:now).ids.map { ($0, frostBirths[$0] ?? now) })
     coverFrames = frames
     coverIDs = ids
     for scene in scenes {
@@ -455,6 +491,7 @@ final class Renderer: NSObject, MTKViewDelegate {
   }
 
   @discardableResult func draw(in view: MTKView, providedDrawable: CAMetalDrawable?) -> Bool {
+    guard providedDrawable != nil || view !== displayLinkedView else { return false }
     // If another app is occupying the GPU, do not run capture/input/physics for
     // a frame that cannot be submitted. The next drawable integrates elapsed
     // time and the swept cursor normally; AppKit never waits on the GPU.
@@ -526,7 +563,9 @@ final class Renderer: NSObject, MTKViewDelegate {
       into: command, pass: pass, scale: Float(view.drawableSize.width / max(1, view.bounds.width)),
       time: Float((now - epoch).truncatingRemainder(dividingBy: 1000)))
     command.present(drawable)
+    let gpuProfile = profiling ? profileGPU : nil
     command.addCompletedHandler { [semaphore] finished in
+      gpuProfile?.record(finished.gpuEndTime - finished.gpuStartTime)
       #if DEBUG
         DebugMetrics.recordGPU(seconds: finished.gpuEndTime - finished.gpuStartTime)
       #endif
@@ -534,7 +573,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
     submitted = true
     command.commit()
-    if hasStaticFrost && !activity.isActive(now: now)
+    if hasStaticFrost && !activity.isActive(now: now) && !decorationFade.isFading(now:now)
       && frostBirths.values.allSatisfy({ now-$0 >= 1.2 }) { holdStaticFrame() }
     if profiling { profileEncode += CACurrentMediaTime() - profileSimulationEnd }
     #if DEBUG
@@ -555,10 +594,27 @@ final class Renderer: NSObject, MTKViewDelegate {
       airflow.update(size:weather.size,windows:coverFrames,wind:fieldWind,
         turbulence:climate?.turbulence ?? abs(fieldWind)*0.12,time:now)
     }
+    let contact=cursor+SIMD2<Float>(4,-8)
+    let overWindow=coverFrames.contains {contact.x>$0.x && contact.x<$0.z && contact.y>$0.y && contact.y<$0.w}
+    for scene in scenes {
+      // A physical brush spans both sides of the Dock and window edges.
+      // Pause that interaction across this display while its work area is covered.
+      let enabled = !birthsBehindWindows && !(overWindow && scene.dropsBehindWindows)
+      scene.weather.simulation.couplingOccluders=optimizesHiddenLiquid && scene.dropsBehindWindows ? coverFrames:[]
+      scene.weather.simulation.setCursorEnabled(enabled)
+      scene.snow.simulation.setCursorEnabled(enabled)
+    }
     // Step water first, then let every drifting layer collide with the same live or drying puddles.
     for scene in scenes {
       scene.weather.simulation.airflow = hasAirflow ? airflow : nil
       scene.weather.simulation.step(dt: dt, cursor: cursor)
+    }
+    let blasts=scenes.flatMap { $0.weather.simulation.takeFireworkImpulses() }
+    for blast in blasts {
+      for scene in scenes {
+        scene.weather.simulation.applyFireworkImpulse(blast)
+        scene.snow.simulation.applyFireworkImpulse(blast)
+      }
     }
     let pools = scenes.filter { $0.effect.hasWater && $0.weather.simulation.ownsWater }
       .flatMap { $0.weather.simulation.water }
@@ -623,19 +679,20 @@ final class Renderer: NSObject, MTKViewDelegate {
     if let target = pass.colorAttachments[0].texture {
       clip(encoder, width: target.width, height: target.height)
     }
+    let decoration=decorationFade.snapshot(now:CACurrentMediaTime())
     if frostState.amount > 0.001 {
       if frost == nil && !frostUnavailable {
         do { frost = try WindowFrost(device: device, format: format) }
         catch { frostUnavailable = true; NSLog("Aeolian: frost unavailable: \(error)") }
       }
       frost?.encode(with: encoder, size: SIMD2(simulation.width, simulation.height),
-        amount: frostState.amount, frames: coverFrames, ids: coverIDs,
-        opacities: coverIDs.map { id in
+        amount: frostState.amount, frames: decoration.frames, ids: decoration.ids,
+        opacities: decoration.ids.enumerated().map { index,id in
           // A restored window can report its final rectangular bounds before
           // Genie has finished. Let frost form only after that presentation,
           // instead of drawing a floating outline around the animated window.
           let t = Float(min(1, max(0, (CACurrentMediaTime()-(frostBirths[id] ?? 0)-0.55)/0.65)))
-          return t*t*(3-2*t)
+          return t*t*(3-2*t)*decoration.opacities[index]
         })
     }
     if heatState.amount > 0.001 {
@@ -645,10 +702,10 @@ final class Renderer: NSObject, MTKViewDelegate {
       }
       let now = CACurrentMediaTime()
       heat?.encode(with: encoder, size: SIMD2(simulation.width, simulation.height), amount: heatState.amount,
-        time: weather.reducedMotion ? 0 : time, frames: coverFrames, ids: coverIDs, occluders: coverFrames,
-        opacities: coverIDs.map { id in
+        time: weather.reducedMotion ? 0 : time, frames: decoration.frames, ids: decoration.ids, occluders: coverFrames,
+        opacities: decoration.ids.enumerated().map { index,id in
           let t = Float(min(1, max(0, (now-(frostBirths[id] ?? 0)-0.55)/0.65)))
-          return t*t*(3-2*t)
+          return t*t*(3-2*t)*decoration.opacities[index]
         }, background: heatBackground, sourceBlend: heatSourceBlend)
     }
     for scene in layers {
@@ -662,16 +719,19 @@ final class Renderer: NSObject, MTKViewDelegate {
     let backgroundFrame = hasBackground ? backgroundFogOverlay?.nextFrame(reaching: CGFloat(simulation.height)) : nil
     let nativeBackgroundPass = backgroundPass ?? backgroundFrame?.pass
     if let nativeBackgroundPass, let background = command.makeRenderCommandEncoder(descriptor: nativeBackgroundPass) {
-      for scene in layers {
-        scene.weather.encodeAtmosphere(with: background, includeGround: true, placement: .nativeBackground)
-        if scene.dropsBehindWindows { scene.snow.encodePrepared(with: background, includeGround: dockOverlay == nil) }
+      drawOnExposedDesktop(background, pass: nativeBackgroundPass) {
+        for scene in layers {
+          scene.weather.encodeAtmosphere(with: background, includeGround: true, placement: .nativeBackground)
+          if scene.dropsBehindWindows { scene.snow.encodePrepared(with: background, includeGround: dockOverlay == nil) }
+        }
       }
       background.endEncoding()
     }
     if blooming, let fogBloom, let fogBloomTexture {
       fogBloom.prepare(desktop: fogBloomTexture, rect: fogBloomRect,
-        size: SIMD2(simulation.width, simulation.height), windows: coverFrames, command: command,
-        wallpaper: fogWallpaperTexture, windowIDs: coverIDs, capturedAt: fogCaptureTime,
+        size: SIMD2(simulation.width, simulation.height), windows: decoration.frames, command: command,
+        wallpaper: fogWallpaperTexture, windowIDs: decoration.ids, capturedAt: fogCaptureTime,
+        opacities:decoration.opacities,
         geometrySynchronized: true)
       if needsScene, let output = command.makeRenderCommandEncoder(descriptor: pass) {
         if let target = pass.colorAttachments[0].texture {
@@ -684,8 +744,10 @@ final class Renderer: NSObject, MTKViewDelegate {
       if let nativeBackgroundPass {
         nativeBackgroundPass.colorAttachments[0].loadAction = .load
         if let glow = command.makeRenderCommandEncoder(descriptor: nativeBackgroundPass) {
-          fogBloom.encode(with: glow, size: SIMD2(simulation.width, simulation.height),
-            amount: fogAmount, windows: [], contents: .light)
+          drawOnExposedDesktop(glow, pass: nativeBackgroundPass) {
+            fogBloom.encode(with: glow, size: SIMD2(simulation.width, simulation.height),
+              amount: fogAmount, windows: [], contents: .light)
+          }
           glow.endEncoding()
         }
       }
@@ -693,6 +755,26 @@ final class Renderer: NSObject, MTKViewDelegate {
     if let backgroundFrame { command.present(backgroundFrame.drawable); backgroundDrawn = true }
     else if !hasBackground { clearBackground(into: command) }
     encodeDock(layers, into: command, time: time)
+  }
+  // Scissor away the opaque interior before the GPU shades cloud, liquid and
+  // particle fragments. Leave rounded corners and all exposed pixels intact.
+  private func drawOnExposedDesktop(_ encoder: MTLRenderCommandEncoder, pass: MTLRenderPassDescriptor,
+    draw: () -> Void) {
+    guard let foregroundWindow, let texture = pass.colorAttachments[0].texture else { draw();return }
+    let size = CGSize(width: Double(simulation.width), height: Double(simulation.height))
+    let area = CGRect(origin: .zero, size: size)
+    let hidden = foregroundWindow.insetBy(dx: 18, dy: 18).intersection(area)
+    guard !hidden.isNull, !hidden.isEmpty else { draw();return }
+    let sx = CGFloat(texture.width)/size.width, sy = CGFloat(texture.height)/size.height
+    let left = Int(ceil(hidden.minX*sx)), right = Int(floor(hidden.maxX*sx))
+    let top = Int(ceil((size.height-hidden.maxY)*sy)), bottom = Int(floor((size.height-hidden.minY)*sy))
+    guard right > left, bottom > top else { draw();return }
+    let bounds = [(0,0,texture.width,top), (0,bottom,texture.width,texture.height-bottom),
+      (0,top,left,bottom-top), (right,top,texture.width-right,bottom-top)]
+    for (x,y,width,height) in bounds where width > 0 && height > 0 {
+      encoder.setScissorRect(MTLScissorRect(x:x,y:y,width:width,height:height))
+      draw()
+    }
   }
   private func encodeDock(_ layers: [EffectScene], into command: MTLCommandBuffer, time: Float) {
     if let dockOverlay {
@@ -755,5 +837,17 @@ final class Renderer: NSObject, MTKViewDelegate {
       height - 1,
       max(0, Int(ceil((simulation.height - top) / max(1, simulation.height) * Float(height)))))
     encoder.setScissorRect(MTLScissorRect(x: 0, y: inset, width: width, height: height - inset))
+  }
+}
+
+/// Used only by the explicit rendering diagnostics. GPU callbacks run outside
+/// the AppKit display thread.
+private final class RenderGPUProfile: @unchecked Sendable {
+  private let lock = NSLock()
+  private var seconds: Double = 0
+  var total: Double { lock.withLock { seconds } }
+  func record(_ duration: Double) {
+    guard duration.isFinite, duration >= 0 else { return }
+    lock.withLock { seconds += duration }
   }
 }

@@ -2,7 +2,7 @@ import CoreLocation
 import Foundation
 import WeatherKit
 
-/// Personal-key access for this Mac. Distributed builds use the native entitlement or Open-Meteo.
+/// Personal-key access for this Mac. Distributed builds use the native entitlement.
 enum AppleWeatherREST {
   private struct Response: Decodable { let currentWeather: Current }
   private struct DailyResponse: Decodable {

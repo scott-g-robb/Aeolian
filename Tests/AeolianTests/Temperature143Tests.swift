@@ -43,10 +43,13 @@ final class Temperature143Tests: XCTestCase {
     XCTAssertNil(missing.highTemperature); XCTAssertNil(missing.lowTemperature)
   }
   func testOpenMeteoIncludesLocalDayHighAndLowWithoutRequiringForecastAvailability() throws {
-    let now = Date(), url = try XCTUnwrap(WeatherAPI.url(latitude: 51.5, longitude: -0.1))
-    let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
+    let now = Date(), url = try XCTUnwrap(URL(string: "https://weather.example.test/fixture"))
+    #if !APP_STORE
+    let request = try XCTUnwrap(WeatherAPI.url(latitude: 51.5, longitude: -0.1))
+    let query = try XCTUnwrap(URLComponents(url: request, resolvingAgainstBaseURL: false)?.queryItems)
     XCTAssertEqual(query.first { $0.name == "timezone" }?.value, "auto")
     XCTAssertEqual(query.first { $0.name == "daily" }?.value, "temperature_2m_max,temperature_2m_min")
+    #endif
     let current: [String:Any] = ["time":now.timeIntervalSince1970,"weather_code":1,
       "temperature_2m":10,"apparent_temperature":9,"wind_speed_10m":4,
       "wind_direction_10m":270,"precipitation":0,"is_day":1]

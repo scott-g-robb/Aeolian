@@ -99,7 +99,7 @@ final class ThermalAndDepth150Tests: XCTestCase {
 
   @MainActor func testMaximizeChangesOnlyNewDropsAndReusesBothDepths() throws {
     let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
-    for effect in WeatherEffect.allCases where effect.usesSnowSimulation || effect.hasWater || effect == .hail {
+    for effect in WeatherEffect.allCases where effect.usesSnowSimulation || effect.hasWater || effect == .hail || effect == .clouds {
       let renderer = try Renderer(device: device, pixelFormat: .rgba8Unorm,
         simulation: SnowSimulation(width: 480, height: 320, snowfall: .steady))
       renderer.setScene(WeatherScene(primary: effect), calm: false)

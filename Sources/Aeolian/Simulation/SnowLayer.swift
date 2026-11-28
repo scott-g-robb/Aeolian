@@ -161,6 +161,17 @@ final class SnowLayer {
     top = heights.max() ?? 0
   }
 
+  /// Dry leaves flatten into a shallow mat on elevated supports. Use the local
+  /// bed so the mat follows the same rounded corners as individual leaves.
+  func compactLeafMat(to depth: Float) -> Bool {
+    var changed = false
+    for i in heights.indices where heights[i] > depth {
+      set(i, depth)
+      changed = true
+    }
+    return changed
+  }
+
   /// Adds snow centred on `x` and returns the area that fell outside the layer.
   @discardableResult
   func deposit(_ area: Float, at x: Float, wide: Bool) -> Float {

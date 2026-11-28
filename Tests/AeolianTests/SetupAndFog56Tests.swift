@@ -26,7 +26,8 @@ final class SetupAndFog56Tests: XCTestCase {
     progress.next(); progress.next(); XCTAssertEqual(progress.page, .menuBar)
     progress.back(); XCTAssertEqual(progress.page, .menuBar)
     progress.openedMenu(); XCTAssertEqual(progress.page, .complete)
-    var skipped = SetupProgress(); skipped.skip(); XCTAssertEqual(skipped.page, .complete)
+    var newInstall = SetupProgress(); newInstall.skip(); XCTAssertEqual(newInstall.page, .welcome)
+    var skipped = SetupProgress(canSkip: true); skipped.skip(); XCTAssertEqual(skipped.page, .complete)
   }
 
   func testFogSeverityControlsOpticalDepthAndOnlyActiveFogWarningsContribute() {
@@ -184,7 +185,12 @@ final class SetupAndFog56Tests: XCTestCase {
     controller.show()
     func wait(_ seconds:Double) {RunLoop.main.run(until:Date().addingTimeInterval(seconds))}
     func page() throws -> SetupPageView {
-      try XCTUnwrap(NSApp.windows.compactMap{$0.isVisible ? $0.contentView as? SetupPageView : nil}.first)
+      let deadline = ProcessInfo.processInfo.systemUptime + 2
+      while ProcessInfo.processInfo.systemUptime < deadline {
+        if let page = NSApp.windows.compactMap({ $0.isVisible ? $0.contentView as? SetupPageView : nil }).first { return page }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+      }
+      return try XCTUnwrap(NSApp.windows.compactMap { $0.isVisible ? $0.contentView as? SetupPageView : nil }.first)
     }
     wait(0.4)
     controller.menuOpened();XCTAssertEqual(completed,0)

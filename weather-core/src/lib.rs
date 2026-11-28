@@ -94,6 +94,7 @@ pub struct Impact {
     pub kind: u32,
     pub vx: f32,
     pub vy: f32,
+    pub size: f32,
 }
 #[repr(C)]
 pub struct StepResult {
@@ -147,7 +148,9 @@ pub unsafe extern "C" fn sh_step_particles(
     let dt = s.dt.min(0.05);
     let cursor_speed = len(s.cursor_vx, s.cursor_vy);
     let mut groups = [[0.0f32; 3]; 12];
+    let mut firework_count = 0usize;
     for p in particles.iter().take(count) {
+        if p.motion[3] >= 16.0 && p.motion[3] <= 18.0 { firework_count += 1; }
         if p.motion[3] == 4.0 {
             let g = (p.life[2] as usize).min(11);
             groups[g][0] += p.rect[0];
@@ -159,9 +162,14 @@ pub unsafe extern "C" fn sh_step_particles(
     let mut live_butterflies = 0;
     let mut out = 0;
     let mut event_count = 0;
-    let mut trails = [Particle::default(); 128];
+    let mut trails = [Particle::default(); 384];
     let mut trail_count = 0;
+    let firework_trail_budget = 2800usize.saturating_sub(firework_count);
     let drag = exp(-dt * 0.6);
+    // Every spark of a given family uses the same damping this frame.
+    let ember_drag = exp(-dt * 0.8);
+    let spark_drag = exp(-dt * 0.45);
+    let long_tail_drag = exp(-dt * 0.22);
     for index in 0..count {
         let mut p = particles[index];
         p.life[0] += dt;
@@ -169,6 +177,50 @@ pub unsafe extern "C" fn sh_step_particles(
             continue;
         }
         let kind = p.motion[3] as u32;
+        if kind == 18 {
+            // Persistent embers form a curved wake; no collisions or descendants.
+            p.motion[0] *= ember_drag;
+            p.motion[1] -= dt * 12.0;
+            p.rect[0] += p.motion[0] * dt * 0.025;
+            p.rect[1] += p.motion[1] * dt * 0.025;
+            particles[out] = p; out += 1; continue;
+        }
+        if kind == 16 || kind == 17 {
+            // Celebration rockets and sparks are ballistic light, not material
+            // that collides with windows, puddles, or cursor helper surfaces.
+            let calm = p.life[3] > 0.5;
+            let long_tail = kind == 17 && p.life[2] == 2.0;
+            let gravity = if kind == 16 {
+                if calm { 28.0 } else { 65.0 }
+            } else if calm { 13.0 } else if long_tail { 32.0 } else { 45.0 };
+            let attenuation = if kind == 17 { if long_tail { long_tail_drag } else { spark_drag } } else { 1.0 };
+            p.motion[0] *= attenuation;
+            p.motion[1] = p.motion[1] * attenuation - gravity * dt;
+            p.rect[0] += p.motion[0] * dt;
+            p.rect[1] += p.motion[1] * dt;
+            p.rect[3] = p.rect[2];
+            let interval = if calm { 0.10 } else { 0.05 };
+            let seed = p.motion[2]; let phase = seed * interval;
+            if (kind == 16 || p.life[2] != 0.0) && trail_count < trails.len().min(firework_trail_budget)
+                && ((p.life[0]+phase) / interval) as u32 != ((p.life[0]-dt+phase).max(0.0) / interval) as u32 {
+                let diameter = if kind == 16 { 11.0 } else { p.rect[2] * 0.64 };
+                let mut color = p.color;
+                if kind == 16 { color = [1.0, 0.58, 0.16, 0.8]; }
+                color[3] *= (1.0-p.life[0]/p.life[1]).max(0.0) * 0.85;
+                trails[trail_count] = Particle {
+                    rect: [p.rect[0]-p.motion[0]*interval*0.5, p.rect[1]-p.motion[1]*interval*0.5, diameter,
+                        diameter + len(p.motion[0],p.motion[1])*interval],
+                    motion: [p.motion[0], p.motion[1], seed, 18.0],
+                    color,
+                    life: [0.0, if calm { 0.45 } else if long_tail { 0.85 } else { 0.55 }, 0.0, if calm { 1.0 } else { 0.0 }],
+                }; trail_count += 1;
+            }
+            if p.rect[0].is_finite() && p.rect[1].is_finite() && p.rect[1] > -60.0 {
+                particles[out] = p;
+                out += 1;
+            }
+            continue;
+        }
         if kind == 4 {
             if live_flies >= 40 {
                 continue;
@@ -396,6 +448,7 @@ pub unsafe extern "C" fn sh_step_particles(
                         kind,
                         vx,
                         vy,
+                        size: p.rect[2],
                     };
                     event_count += 1;
                 }
@@ -507,12 +560,33 @@ pub unsafe extern "C" fn sh_step_water(
 mod tests {
     use super::*;
     #[test]
+    fn fireworks_are_ballistic_and_ignore_cursor_surfaces_and_airflow() {
+        let mut p = [Particle::default(); 2];
+        p[0] = Particle { rect: [100.0, 110.0, 5.0, 12.0],
+            motion: [0.0, -300.0, 0.3, 17.0], color: [1.0; 4], life: [0.0, 2.0, 0.0, 0.0] };
+        let surface = [Surface { x: 0.0, y: 100.0, width: 1000.0, height: 0.0,
+            blocker_start: 0, blocker_count: 0 }];
+        let mut hits = [Impact::default(); 2];
+        let s = Step { dt: 0.05, time: 0.0, width: 1000.0, height: 800.0, wind: 100.0,
+            cursor_x: 100.0, cursor_y: 100.0, cursor_vx: 1000.0, cursor_vy: 1000.0,
+            motion_scale: 1.0, previous_x: 90.0, previous_y: 90.0, effect: 0,
+            surface_count: 1, blocker_count: 0 };
+        let result = unsafe { sh_step_particles(p.as_mut_ptr(), 1, p.len(), &s,
+            surface.as_ptr(), core::ptr::null(), hits.as_mut_ptr(), hits.len()) };
+        assert_eq!(result.count, 1); assert_eq!(result.impact_count, 0);
+        assert!(p[0].rect[1] < 100.0); assert_eq!(p[0].motion[0], 0.0);
+        let before = p[0].motion;
+        let cells = [[1000.0, 1000.0, 0.0, 0.0]; 4];
+        unsafe { sh_apply_airflow(p.as_mut_ptr(), 1, cells.as_ptr(), 2, 2, 1000.0, 0.0, 0.05); }
+        assert_eq!(p[0].motion, before);
+    }
+    #[test]
     fn abi_layout() {
         assert_eq!(core::mem::size_of::<Particle>(), 64);
         assert_eq!(core::mem::align_of::<Particle>(), 16);
         assert_eq!(core::mem::size_of::<Step>(), 60);
         assert_eq!(core::mem::size_of::<Surface>(), 24);
-        assert_eq!(core::mem::size_of::<Impact>(), 32);
+        assert_eq!(core::mem::size_of::<Impact>(), 36);
     }
     #[test]
     fn water_conserves_volume_and_stays_finite() {
@@ -904,7 +978,7 @@ pub unsafe extern "C" fn sh_apply_airflow(
     let cells = unsafe { slice::from_raw_parts(cells, columns * rows) };
     for p in particles {
         let kind = p.motion[3] as u32;
-        if kind == 6 {
+        if kind == 6 || kind == 16 || kind == 17 || kind == 18 {
             continue;
         }
         let gx = (p.rect[0] / spacing).clamp(0.0, columns as f32 - 1.001);
@@ -1043,8 +1117,46 @@ pub unsafe extern "C" fn sh_couple_liquid(
     if liquid_count == 0 {
         return;
     }
+    // Specialize the fixed solver schedules. Keeping the probe count dynamic
+    // emits an integer division for every dense-cell probe in the inner loop.
+    unsafe {
+        if liquid_count > 2048 { couple_liquid::<4,2,false>(p,dt,cx,cy,cvx,cvy,&[]); }
+        else { couple_liquid::<6,3,false>(p,dt,cx,cy,cvx,cvy,&[]); }
+    }
+}
+
+/// Native-background liquid keeps full-rate advection everywhere. Spend the
+/// iterative neighbour solve on exposed water and a 72-point recovery margin;
+/// particles deep behind an opaque window cannot affect any visible neighbour.
+/// No particles, volume, momentum or visible update rate are discarded.
+/// # Safety
+/// Particle storage spans count<=8192 records; windows spans window_count rects.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sh_couple_liquid_visible(
+    particles:*mut Particle,count:usize,dt:f32,cx:f32,cy:f32,cvx:f32,cvy:f32,
+    windows:*const [f32;4],window_count:usize,
+) {
+    if window_count==0 || windows.is_null() {
+        unsafe {sh_couple_liquid(particles,count,dt,cx,cy,cvx,cvy)};return;
+    }
+    if count==0 || count>8192 || particles.is_null() || dt<=0.0 {return;}
+    let p=unsafe {slice::from_raw_parts_mut(particles,count)};
+    let windows=unsafe {slice::from_raw_parts(windows,window_count.min(128))};
+    let liquid_count=p.iter().filter(|item|item.motion[3]==9.0).count();
+    if liquid_count==0 {return;}
+    unsafe {
+        if liquid_count>2048 {couple_liquid::<4,2,true>(p,dt,cx,cy,cvx,cvy,windows);}
+        else {couple_liquid::<6,3,true>(p,dt,cx,cy,cvx,cvy,windows);}
+    }
+}
+
+unsafe fn couple_liquid<const PROBES:usize,const PASSES:usize,const CULL:bool>(
+    p:&mut [Particle],dt:f32,cx:f32,cy:f32,cvx:f32,cvy:f32,windows:&[[f32;4]],
+) {
+    let count=p.len();
     let foam_decay = exp(-dt * 6.0);
     let mut counts = [0usize; 4096];
+    let mut widths = [0.0f32; 4096];
     let mut starts = [0usize; 4097];
     let mut cursor = [0usize; 4096];
     let mut members = [0u16; 8192];
@@ -1063,23 +1175,31 @@ pub unsafe extern "C" fn sh_couple_liquid(
         pass: usize,
         weight: f32,
     ) {
-        let dx = p[j].rect[0] - p[i].rect[0];
-        let dy = p[j].rect[1] - p[i].rect[1];
+        // The sorted future suffix and the dense-branch j>i guard ensure
+        // disjoint, in-bounds particles. Bind them once: repeated indexing
+        // otherwise emits alias/bounds checks throughout this hot kernel.
+        debug_assert!(i < j && j < p.len());
+        let base = p.as_mut_ptr();
+        let a = unsafe { &mut *base.add(i) };
+        let b = unsafe { &mut *base.add(j) };
+        let dx = b.rect[0] - a.rect[0];
+        let dy = b.rect[1] - a.rect[1];
         let d2 = dx * dx + dy * dy;
         if d2 < 0.000001 || d2 >= 36.0 {
             return;
         }
-        let rest = (p[i].rect[2] + p[j].rect[2]) * 0.43;
+        let rest = (a.rect[2] + b.rect[2]) * 0.43;
         let reach = (rest * 3.0).min(6.0);
         if d2 >= reach * reach {
             return;
         }
-        if cells[j][0] != xx || cells[j][1] != yy {
+        let cell = unsafe { cells.get_unchecked_mut(j) };
+        if cell[0] != xx || cell[1] != yy {
             return;
         }
         let d = unsafe { sqrtf(d2) };
-        let mi = p[i].life[2].max(0.001);
-        let mj = p[j].life[2].max(0.001);
+        let mi = a.life[2].max(0.001);
+        let mj = b.life[2].max(0.001);
         let [nx, ny, wi, wj] = liquid_quotients(dx, dy, mj, mi, d);
         let correction = if d < rest {
             (d - rest) * 0.45 * weight
@@ -1087,37 +1207,37 @@ pub unsafe extern "C" fn sh_couple_liquid(
             (d - rest) * dt * 18.0 * weight
         };
         let correction = correction.clamp(-1.2, 0.65);
-        p[i].rect[0] += nx * correction * wi;
-        p[i].rect[1] += ny * correction * wi;
-        p[j].rect[0] -= nx * correction * wj;
-        p[j].rect[1] -= ny * correction * wj;
+        a.rect[0] += nx * correction * wi;
+        a.rect[1] += ny * correction * wi;
+        b.rect[0] -= nx * correction * wj;
+        b.rect[1] -= ny * correction * wj;
         // Only an interacting pair moves this future particle.
         // Cache its exact live cell after that move, avoiding
         // repeated coordinate division on every rejected probe.
         // i's query cell remains fixed through its original pass.
-        cells[j] = [(p[j].rect[0] / 6.0) as i32, (p[j].rect[1] / 6.0) as i32];
+        *cell = [(b.rect[0] / 6.0) as i32, (b.rect[1] / 6.0) as i32];
         let dv = correction / dt.max(0.004) * 0.65;
-        p[i].motion[0] += nx * dv * wi;
-        p[i].motion[1] += ny * dv * wi;
-        p[j].motion[0] -= nx * dv * wj;
-        p[j].motion[1] -= ny * dv * wj;
+        a.motion[0] += nx * dv * wi;
+        a.motion[1] += ny * dv * wi;
+        b.motion[0] -= nx * dv * wj;
+        b.motion[1] -= ny * dv * wj;
         if pass == 0 {
-            let sx = p[j].motion[0] - p[i].motion[0];
-            let sy = p[j].motion[1] - p[i].motion[1];
+            let sx = b.motion[0] - a.motion[0];
+            let sy = b.motion[1] - a.motion[1];
             let shear2 = sx * sx + sy * sy;
             let aeration = if shear2 > 14400.0 {
                 ((unsafe { sqrtf(shear2) } - 120.0) / 550.0).clamp(0.0, 1.0)
             } else {
                 0.0
             };
-            p[i].life[3] = p[i].life[3].max(aeration);
-            p[j].life[3] = p[j].life[3].max(aeration);
+            a.life[3] = a.life[3].max(aeration);
+            b.life[3] = b.life[3].max(aeration);
             for axis in 0..2 {
-                let visc = (p[j].motion[axis] - p[i].motion[axis])
+                let visc = (b.motion[axis] - a.motion[axis])
                     * (1.0 - d / reach)
                     * (0.07 * weight).min(0.2);
-                p[i].motion[axis] += visc * wi;
-                p[j].motion[axis] -= visc * wj;
+                a.motion[axis] += visc * wi;
+                b.motion[axis] -= visc * wj;
             }
         }
     }
@@ -1125,8 +1245,9 @@ pub unsafe extern "C" fn sh_couple_liquid(
     fn hash(x: i32, y: i32) -> usize {
         ((x.wrapping_mul(73856093) ^ y.wrapping_mul(19349663)) as usize) & 4095
     }
-    for pass in 0..if liquid_count > 2048 { 2 } else { 3 } {
+    for pass in 0..PASSES {
         counts.fill(0);
+        widths.fill(0.0);
         future.fill(0);
         for (i, item) in p.iter_mut().enumerate() {
             if item.motion[3] != 9.0 {
@@ -1138,6 +1259,7 @@ pub unsafe extern "C" fn sh_couple_liquid(
             cells[i] = [(item.rect[0] / 6.0) as i32, (item.rect[1] / 6.0) as i32];
             buckets[i] = hash(cells[i][0], cells[i][1]) as u16;
             counts[buckets[i] as usize] += 1;
+            widths[buckets[i] as usize] = widths[buckets[i] as usize].max(item.rect[2]);
         }
         starts[0] = 0;
         for cell in 0..4096 {
@@ -1157,6 +1279,8 @@ pub unsafe extern "C" fn sh_couple_liquid(
                 continue;
             }
             future[buckets[i] as usize] += 1;
+            if CULL && windows.iter().any(|r| p[i].rect[0]>r[0]+72.0 && p[i].rect[0]<r[2]-72.0
+                && p[i].rect[1]>r[1]+72.0 && p[i].rect[1]<r[3]-72.0) {continue;}
             let gx = cells[i][0];
             let gy = cells[i][1];
             for yy in gy - 1..=gy + 1 {
@@ -1169,6 +1293,18 @@ pub unsafe extern "C" fn sh_couple_liquid(
                     if future[cell] as usize == population {
                         continue;
                     }
+                    // Reject a whole cell only when no sample in it can
+                    // reach this live particle. This is conservative even for
+                    // hash collisions and negative coordinates (casts truncate
+                    // toward zero). No interacting pair or solve pass changes.
+                    let x0 = (if xx <= 0 { xx - 1 } else { xx }) as f32 * 6.0;
+                    let x1 = (if xx >= 0 { xx + 1 } else { xx }) as f32 * 6.0;
+                    let y0 = (if yy <= 0 { yy - 1 } else { yy }) as f32 * 6.0;
+                    let y1 = (if yy >= 0 { yy + 1 } else { yy }) as f32 * 6.0;
+                    let dx = (x0 - p[i].rect[0]).max(0.0).max(p[i].rect[0] - x1);
+                    let dy = (y0 - p[i].rect[1]).max(0.0).max(p[i].rect[1] - y1);
+                    let reach = ((p[i].rect[2] + widths[cell]) * 0.43 * 3.0).min(6.0);
+                    if dx * dx + dy * dy >= reach * reach { continue; }
                     let phase = (i * 13 + pass * 7) % population;
                     let start = starts[cell];
                     if population <= 16 {
@@ -1204,7 +1340,7 @@ pub unsafe extern "C" fn sh_couple_liquid(
                             );
                         }
                     } else {
-                        let probes = if liquid_count > 2048 { 4 } else { 6 };
+                        let probes = PROBES;
                         let weight = (population as f32 / probes as f32).min(4.0);
                         for k in 0..probes {
                             let offset = phase + k * population / probes;

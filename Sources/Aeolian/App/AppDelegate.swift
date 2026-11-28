@@ -25,7 +25,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var effectItems: [WeatherEffect: NSMenuItem] = [:]
   private var liveItem: NSMenuItem!
   private let weatherCard = WeatherMenuCard()
-  private var sourceItems: [WeatherSource: NSMenuItem] = [:]
   private var sceneItem: NSMenuItem!
   private var intensityHeader: NSMenuItem!
   private var surfaceItem: NSMenuItem!
@@ -42,16 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var fullScreenItem: NSMenuItem!
   private var screenshotsItem: NSMenuItem!
   private var loginItem: NSMenuItem!
-  private var screenReflectionsToggle: NSMenuItem!
   private var fogBloomItem: NSMenuItem!
-  private var fogPermissionItem: NSMenuItem!
   private var heatRefractionItem: NSMenuItem!
-  private var heatPermissionItem: NSMenuItem!
+  private var celebrationFireworksItem: NSMenuItem?
   private let updater: AppUpdater
   private let updateBadge = UpdateBadgeView(frame: .zero)
   private var updateItem: NSMenuItem!
-  private var unitItems: [WeatherUnits: NSMenuItem] = [:]
-  private var menuBarStyleItems: [MenuBarStyle: NSMenuItem] = [:]
   private var automaticUpdateItem: NSMenuItem!
   private var setupPending = false
   private var setupWeatherPreparing = false
@@ -68,6 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var welcome: WelcomeController?
   private var personalisation: PersonalisationController?
   private let power = PowerMonitor()
+  private let sound = EffectAudio()
+  private var minimizeMouseMonitor:Any?
   private let weather: LiveWeather
 
   override convenience init() { self.init(weather: LiveWeather()) }
@@ -86,7 +83,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var scene: WeatherScene {
     if setupPending { return WeatherScene(primary: .none) }
     if Preferences.liveWeather {
-      return weather.current.map { WeatherScene(weather: $0) } ?? WeatherScene(primary: .none)
+      return weather.current.map { reading in
+        let now = Date()
+        let celebration = Preferences.celebrationFireworks
+          ? FireworkCalendar.active(at: now, countryCode: reading.celebrationCountry, timeZone: reading.celebrationTimeZone,
+              birthday: Preferences.fireworkBirthday) : nil
+        return WeatherScene(weather: reading, date: now, celebration: celebration)
+      } ?? WeatherScene(primary: .none)
     }
     return Preferences.manualScene
   }
@@ -168,6 +171,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         snow.setIntensity(effectiveIntensity)
         snow.setWind(effectiveWind,automatic:Preferences.liveWeather)
         snow.activityChanged = { [weak self] in self?.updateActivity() }
+        snow.soundEvent = { [weak self,weak snow] event in
+          guard let self,let snow,self.screens.first(where:{!$0.givesWay}) === snow else {return}
+          self.sound.receive(event)
+        }
         snow.apply(power.budget)
         screens.append(snow)
       }
@@ -234,7 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         symbol: "location", action: location == .notDetermined ? "Allow" : "Settings…",
         granted: location == .authorized || location == .authorizedAlways),
       SetupPermission(kind: .screen, title: "Screenshot Access",
-        detail: "Cached screenshots for water reflections, fog glow and heat refraction. macOS manages this in Screen & System Audio Recording. No video or audio is recorded.",
+        detail: "Cached screenshots for water reflections, fog glow, heat refraction and Dock accumulation. macOS manages this in Screen & System Audio Recording. No video or audio is recorded.",
         symbol: "rectangle.on.rectangle", action: "Allow", granted: ScreenshotAccess.shared.isGranted),
       SetupPermission(kind: .login, title: "Open at Login · Optional",
         detail: "A little atmosphere, ready whenever you sign in.", symbol: "arrow.right.circle",
@@ -287,6 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let menu = NSMenu()
     menu.delegate = self
     menu.autoenablesItems = false
+    add(Preferences.audioMuted ? "Unmute Audio":"Mute Audio",#selector(toggleAudio),to:menu)
 
     liveItem = add("Live Weather", #selector(chooseLiveWeather), to: menu)
     liveItem.image = NSImage(systemSymbolName: "location.fill", accessibilityDescription: nil)
@@ -300,7 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         "Weather",
         [
           WeatherEffect.snow, .rain, .drizzle, .storm, .lightning, .sleet, .hail, .mist, .clouds,
-          .sunlight,
+          .sunlight, .fireworks,
         ]
       ),
       ("Seasonal Drift", WeatherEffect.seasonal), ("Wildlife", WeatherEffect.wildlife),
@@ -327,14 +335,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     weatherRefreshItem = add("Refresh Weather", #selector(refreshWeather), to: details)
     weatherRefreshItem.image = NSImage(
       systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
-    let sources = NSMenu()
-    sources.autoenablesItems = false
-    for source in WeatherSource.allCases {
-      let option = add(source.title, #selector(chooseWeatherSource), to: sources)
-      option.representedObject = source.rawValue
-      sourceItems[source] = option
-    }
-    details.addItem(withTitle: "Weather Source", action: nil, keyEquivalent: "").submenu = sources
     add("Location Settings…", #selector(openLocationSettings), to: details)
     details.addItem(.separator())
     weatherProviderItem = add(
@@ -408,45 +408,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     add("Restart Aeolian…", #selector(restartAtmos), to: permissions)
     settings.addItem(withTitle: "Permissions & Activity", action: nil, keyEquivalent: "").submenu =
       permissions
-    screenReflectionsToggle = add(
-      "Screen Reflections", #selector(toggleScreenReflections), to: settings)
-    screenReflectionsToggle.toolTip =
-      "Use captured desktop content in water. Fog Bloom has its own capture control."
     fogBloomItem = add("Fog Bloom", #selector(toggleFogBloom), to: settings)
     fogBloomItem.toolTip = "Scatter the colours of windows, desktop icons and effects through visible fog. Uses occasional screenshots."
-    fogPermissionItem = add("Allow Fog Bloom…", #selector(allowFogBloom), to: settings)
     heatRefractionItem = add("Heat Refraction", #selector(toggleHeatRefraction), to: settings)
     heatRefractionItem.toolTip = "Gently distort the background above hot surfaces. Uses cached screenshots only while heat mirages are visible."
-    heatPermissionItem = add("Allow Heat Refraction…", #selector(allowHeatRefraction), to: settings)
     waterReflectionMenuItem = settings.addItem(
       withTitle: "Water Reflection Source", action: nil, keyEquivalent: "")
     waterReflectionMenuItem.submenu = reflections
     reflections.delegate = self
     settings.addItem(.separator())
+    celebrationFireworksItem = add("Celebration Fireworks", #selector(toggleCelebrationFireworks), to: settings)
+    celebrationFireworksItem?.toolTip = "Show fireworks during short local celebration windows in Live Weather. Manual Fireworks is always available."
     behindWindowsItem = add("Always Behind Windows", #selector(toggleBehindWindows), to: settings)
     behindWindowsItem.toolTip =
       "Keep all weather behind application windows. Otherwise, foreground effects keep their depth as windows move, zoom or restore."
     fullScreenItem = add("Show over Full Screen", #selector(toggleFullScreen), to: settings)
     screenshotsItem = add("Include in Screenshots", #selector(toggleScreenshots), to: settings)
     settings.addItem(.separator())
-    let units = NSMenu()
-    units.autoenablesItems = false
-    for unit in WeatherUnits.allCases {
-      let item = add(unit.title, #selector(chooseWeatherUnits(_:)), to: units)
-      item.representedObject = unit.rawValue; unitItems[unit] = item
-    }
-    settings.addItem(withTitle: "Units", action: nil, keyEquivalent: "").submenu = units
     add("Personalise Aeolian…", #selector(showPersonalisation), to: settings)
-    let styles = NSMenu()
-    styles.autoenablesItems = false
-    for style in MenuBarStyle.allCases {
-      let item = add(style.title, #selector(chooseMenuBarStyle(_:)), to: styles)
-      item.representedObject = style.rawValue; menuBarStyleItems[style] = item
-      item.toolTip = style == .simple ? "Weather icon only"
-        : style == .compact ? "Icon and current temperature"
-        : "Icon, feels-like temperature and weather"
-    }
-    settings.addItem(withTitle: "Menu Bar Style", action: nil, keyEquivalent: "").submenu = styles
     loginItem = add("Open at Login", #selector(toggleOpenAtLogin), to: settings)
     #if !APP_STORE
     automaticUpdateItem = add("Automatic Updates", #selector(toggleAutomaticUpdates), to: settings)
@@ -462,7 +441,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       self?.refreshCustomMenu()
     }
     menu.addItem(.separator())
-    let website = add("Explore grobb.dev ↗", #selector(openWebsite), to: settings)
+    let website = add("Read Privacy Policy ↗", #selector(openWebsite), to: settings)
     website.image = NSImage(systemSymbolName: "safari", accessibilityDescription: nil)
     menu.addItem(
       withTitle: "Quit Aeolian", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -483,12 +462,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
     controller.model.invoke = { [weak self] item in
       guard let self, item.isEnabled, let action = item.action else { return }
-      let keepsOpen = ["chooseLiveWeather", "chooseMode:", "chooseWeatherSource:", "refreshWeather",
+      let keepsOpen = ["chooseLiveWeather", "chooseMode:", "refreshWeather",
         "toggleAccumulate", "toggleMeltSnow", "toggleSnowOnWindows", "clearSnow", "toggleFogBloom", "toggleHeatRefraction",
-        "toggleScreenReflections", "toggleBehindWindows", "toggleFullScreen", "toggleScreenshots",
-        "toggleOpenAtLogin", "toggleAutomaticUpdates", "chooseWeatherUnits:", "chooseMenuBarStyle:", "selectWallpaperReflections",
+        "toggleBehindWindows", "toggleFullScreen", "toggleScreenshots", "toggleCelebrationFireworks",
+        "toggleOpenAtLogin", "toggleAutomaticUpdates", "selectWallpaperReflections",
         "selectSnapshotReflections", "selectLiveReflections"].contains(NSStringFromSelector(action))
-      let permissionAction = ["toggleFogBloom", "toggleHeatRefraction", "toggleScreenReflections", "selectSnapshotReflections", "selectLiveReflections"].contains(NSStringFromSelector(action)) && !ScreenshotAccess.shared.isGranted
+      let permissionAction = ["toggleFogBloom", "toggleHeatRefraction", "selectSnapshotReflections", "selectLiveReflections"].contains(NSStringFromSelector(action)) && !ScreenshotAccess.shared.isGranted
       let locationAction = NSStringFromSelector(action) == "chooseLiveWeather" && !Preferences.liveWeather && weather.locationAuthorization == .notDetermined
       if !keepsOpen || permissionAction || locationAction { self.customMenu?.close() }
       NSApp.sendAction(action, to: item.target, from: item)
@@ -497,6 +476,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     controller.model.intensityChanged = { [weak self] in self?.select($0); self?.refreshCustomMenu() }
     controller.model.selectPreset = { [weak self] preset in self?.activatePreset(preset) }
     controller.model.beginNewPreset = { [weak self] in self?.beginNewAtmosphere() }
+    controller.model.fireworksChanged = { [weak self] value in
+      guard let self, !setupPending, !Preferences.liveWeather else { return }
+      var scene=Preferences.manualScene; scene.fireworks=value
+      Preferences.manualScene=scene; applyWeather()
+    }
+    controller.model.fireworkModeChanged = { [weak self] mode in
+      guard let self, !setupPending, !Preferences.liveWeather else {return}
+      var scene=Preferences.manualScene;scene.fireworkMode=mode
+      Preferences.manualScene=scene;applyWeather()
+    }
     controller.model.cloudCoverageChanged = { [weak self] cover in
       guard let self, !setupPending, !Preferences.liveWeather else { return }
       Preferences.manualCloudCoverage = cover
@@ -567,6 +556,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func updateWeatherControls() {
+    celebrationFireworksItem?.state = Preferences.celebrationFireworks ? .on : .off
     snowfallSlider.automatic = setupPending || Preferences.liveWeather
     snowfallSlider.awaitingWeather = !setupPending && Preferences.liveWeather && weather.current == nil
     snowfallSlider.snowfall = effectiveIntensity
@@ -595,14 +585,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     weatherCard.update(weather: weather)
     weatherRefreshItem.isEnabled = !setupPending && Preferences.liveWeather
     weatherProviderItem.title = "\(weather.provider) ↗"
-    weatherProviderItem.image = weather.provider == "Apple Weather" ? weather.attributionMark : nil
-    weatherProviderItem.toolTip =
-      Preferences.weatherSource == .automatic
-      ? "Automatic prefers Apple Weather, with Open-Meteo as a fallback."
-      : "Weather data attribution"
-    for (source, item) in sourceItems {
-      item.state = Preferences.weatherSource == source ? .on : .off
-    }
+    weatherProviderItem.image = weather.attributionMark
+    weatherProviderItem.toolTip = "Weather data attribution"
+
   }
 
   func menuWillOpen(_ menu: NSMenu) {
@@ -631,11 +616,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         : autumn ? "Drift on Windows" : effect == .hail ? "Hail on Windows" : "Snow on Windows"
     clearItem.title = "Clear Scene"
     surfaceItem.isHidden = !accumulating && effect != .hail
-    screenReflectionsToggle.state = Preferences.screenReflections ? .on : .off
     fogBloomItem.state = Preferences.fogBloom ? .on : .off
-    fogPermissionItem.isHidden = !Preferences.fogBloom || ScreenshotAccess.shared.isGranted
     heatRefractionItem.state = Preferences.heatRefraction ? .on : .off
-    heatPermissionItem.isHidden = !Preferences.heatRefraction || ScreenshotAccess.shared.isGranted
     refreshPermissions()
     accumulateItem.title =
       effect.hasBanks
@@ -669,8 +651,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     screenshotsItem.state = Preferences.showInScreenshots ? .on : .off
     loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
     automaticUpdateItem?.state = Preferences.automaticUpdates ? .on : .off
-    for (unit, item) in unitItems { item.state = unit == Preferences.weatherUnits ? .on : .off }
-    for (style, item) in menuBarStyleItems { item.state = style == Preferences.menuBarStyle ? .on : .off }
   }
 
   private func select(_ snowfall: Snowfall) {
@@ -768,12 +748,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     weather.setEnabled(Preferences.liveWeather)
     applyWeather()
   }
+  @objc private func toggleCelebrationFireworks() {
+    Preferences.celebrationFireworks.toggle()
+    weather.rescheduleCelebrations()
+    applyWeather()
+  }
 
   private func applyWeather() {
     // A custom menu view can survive multiple tracking sessions. Restore its
     // controls immediately, even when AppKit does not request a menu update.
     if statusItem != nil { updateWeatherControls(); updateLiveWeatherMenu() }
     let scene = self.scene
+    sound.setScene(scene,intensity:effectiveIntensity)
     refreshCustomMenu(scene: scene)
     for snow in screens {
       snow.setScene(scene)
@@ -784,32 +770,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     prepareReflectionsIfNeeded()
   }
 
-  @objc private func chooseWeatherSource(_ sender: NSMenuItem) {
-    guard let raw = sender.representedObject as? String, let source = WeatherSource(rawValue: raw)
-    else { return }
-    weather.setSource(source)
-  }
-
   @objc private func refreshWeather() {
     weather.requestsLocationAuthorization = true
     weather.refresh(force: true, renewLocation: true)
   }
 
   @objc private func checkForUpdates() { updater.check() }
+  @objc private func toggleAudio() {Preferences.audioMuted.toggle();refreshCustomMenu()}
   @objc private func showPersonalisation() {
     if personalisation == nil { personalisation=PersonalisationController() }
     personalisation?.show()
-  }
-  @objc private func chooseWeatherUnits(_ sender: NSMenuItem) {
-    guard let raw = sender.representedObject as? String, let units = WeatherUnits(rawValue: raw) else { return }
-    Preferences.weatherUnits = units
-    updateWeatherControls(); updateLiveWeatherMenu(); refreshCustomMenu(); updateStatusIcon()
-  }
-  @objc private func chooseMenuBarStyle(_ sender: NSMenuItem) {
-    guard let raw = sender.representedObject as? String, let style = MenuBarStyle(rawValue: raw) else { return }
-    Preferences.menuBarStyle = style
-    for (value, item) in menuBarStyleItems { item.state = value == style ? .on : .off }
-    updateWeatherControls(); updateStatusIcon(); refreshCustomMenu()
   }
   @objc private func toggleAutomaticUpdates() {
     Preferences.automaticUpdates.toggle()
@@ -829,7 +799,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc private func openWebsite() {
-    NSWorkspace.shared.open(URL(string: "https://grobb.dev/projects/atmos")!)
+    NSWorkspace.shared.open(URL(string: "https://grobb.dev/projects/aeolian#privacy")!)
   }
 
   private func refreshPermissions() {
@@ -838,7 +808,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let active = screens.contains { $0.isCapturingReflections }
     let stopped = screens.contains { $0.reflectionsStoppedByUser }
     let screen = PermissionPresentation.screen(
-      granted: granted, enabled: Preferences.screenReflections || Preferences.fogBloom || Preferences.heatRefraction, active: active, stopped: stopped)
+      granted: granted, enabled: Preferences.screenReflections || Preferences.fogBloom || Preferences.heatRefraction
+        || (Preferences.accumulate && Preferences.snowOnWindows), active: active, stopped: stopped)
     let location = PermissionPresentation.location(
       status: weather.locationAuthorization, enabled: weather.enabled, locating: weather.isLocating,
       paused: weather.isSuspended)
@@ -856,7 +827,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func updatePermission(_ item: NSMenuItem, title: String, state: PermissionPresentation) {
-    item.title = "\(title) · \(state.status)"
+    item.title = L(title) + " · " + L(state.status)
     item.image = NSImage(
       systemSymbolName: state.granted ? "checkmark.circle" : "exclamationmark.circle",
       accessibilityDescription: nil)
@@ -890,31 +861,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     screens.forEach { $0.setFogBloom(Preferences.fogBloom) }
   }
-  @objc private func allowFogBloom() {
-    requestSetupPermission(.screen)
-    screens.forEach { $0.setFogBloom(Preferences.fogBloom) }
-  }
   @objc private func toggleHeatRefraction() {
     Preferences.heatRefraction.toggle()
     if Preferences.heatRefraction && !ScreenshotAccess.shared.isGranted { requestSetupPermission(.screen) }
     screens.forEach { $0.setHeatRefraction(Preferences.heatRefraction) }
     refreshCustomMenu()
   }
-  @objc private func allowHeatRefraction() {
-    requestSetupPermission(.screen)
-    screens.forEach { $0.setHeatRefraction(Preferences.heatRefraction) }
-  }
-
-  @objc private func toggleScreenReflections() {
-    if Preferences.screenReflections {
-      selectWallpaperReflections()
-    } else if Preferences.liveReflections {
-      selectLiveReflections()
-    } else {
-      selectSnapshotReflections()
-    }
-  }
-
   private func recordReflectionChoice(_ enabled: Bool) {
     Preferences.reflectionConsentVersion = 2
     Preferences.reflectionConsentIdentity = Bundle.main.bundleIdentifier ?? "dev.grobb.Atmos"
@@ -1000,7 +952,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // MARK: - System
 
   private func observeSystem() {
-    observe(.default, .atmosPersonalisationChanged) {
+    minimizeMouseMonitor=NSEvent.addGlobalMonitorForEvents(matching:.leftMouseDown) { [weak self] _ in
+      let now=CACurrentMediaTime();self?.screens.forEach{$0.noteMinimizeMouseDown(now:now)}
+    }
+    observe(.default,.aeolianAudioChanged,updatesActivity:false) {
+      let title=Preferences.audioMuted ? "Unmute Audio":"Mute Audio"
+      if let item=$0.statusMenu?.items.first(where:{$0.action == #selector(AppDelegate.toggleAudio)}),item.title != title {item.title=title}
+    }
+    observe(.default, .aeolianBirthdayChanged) {
+      $0.weather.rescheduleCelebrations(); $0.applyWeather()
+    }
+    observe(.default, .atmosPersonalisationChanged,updatesActivity:false) {
       $0.updateWeatherControls();$0.updateLiveWeatherMenu();$0.updateStatusIcon();$0.refreshCustomMenu()
     }
     power.changed = { [unowned self] in screens.forEach { $0.apply(power.budget) } }
@@ -1044,19 +1006,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     _ center: NotificationCenter,
     _ name: Notification.Name,
     object: AnyObject? = nil,
+    updatesActivity:Bool = true,
     _ change: @escaping (AppDelegate) -> Void
   ) {
     observers.append(
       center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
         guard let self else { return }
         change(self)
-        self.updateActivity()
+        if updatesActivity {self.updateActivity()}
       })
   }
 
   private func updateActivity() {
     let awake = !setupPending && !screensAsleep && !screenLocked && !sessionInactive
     let visible = screens.contains { !$0.givesWay }
+    sound.setScene(scene,intensity:effectiveIntensity)
+    sound.setActive(awake && visible)
     updater.setAutomaticActivity(enabled: Preferences.automaticUpdates, active: awake)
     let preparing = setupPending && setupWeatherPreparing && !screensAsleep && !screenLocked && !sessionInactive
     // Fullscreen pauses effects, not the weather card or an explicitly started
@@ -1093,6 +1058,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    if let minimizeMouseMonitor {NSEvent.removeMonitor(minimizeMouseMonitor);self.minimizeMouseMonitor=nil}
+    sound.stop()
     weather.stop()
     updater.stop()
     screens.forEach { $0.close() }

@@ -13,26 +13,27 @@ enum WeatherRequest {
       }
     }
   }
+  static func fetchApple(available: Bool, retryDelay: TimeInterval = 1, attemptTimeout: TimeInterval = 6,
+    apple: @escaping () async throws -> AppleWeather.Reading) async throws -> Reading {
+    if available {
+      do { return .apple(try await WeatherAttempt.run(timeout: attemptTimeout, operation: apple)) }
+      catch { try Task.checkCancellation() }
+    }
+    try await Task.sleep(nanoseconds: UInt64(max(0,retryDelay)*1_000_000_000))
+    return .apple(try await WeatherAttempt.run(timeout: attemptTimeout, operation: apple))
+  }
   static func fetch(
     source: WeatherSource, appleAvailable: Bool, retryDelay: TimeInterval = 1,
-    attemptTimeout: TimeInterval = 6,
+    attemptTimeout: TimeInterval = 6, allowOpenMeteo: Bool = true,
     apple: @escaping () async throws -> AppleWeather.Reading,
     openMeteo: @escaping () async throws -> WeatherSnapshot
   ) async throws -> Reading {
-    if source != .openMeteo {
-      // Every cycle starts with Apple, including a cycle after fallback. Retry
-      // Apple once before fetching Open-Meteo, never mark fallback as Apple data.
-      for attempt in 0..<2 {
-        do {
-          try Task.checkCancellation()
-          guard appleAvailable || attempt > 0 else { throw URLError(.userAuthenticationRequired) }
-          return .apple(try await WeatherAttempt.run(timeout:attemptTimeout,operation:apple))
-        } catch {
-          try Task.checkCancellation()
-          if attempt == 0 {
-            try await Task.sleep(nanoseconds: UInt64(max(0,retryDelay)*1_000_000_000))
-          }
-        }
+    if source != .openMeteo || !allowOpenMeteo {
+      do {
+        return try await fetchApple(available:appleAvailable,retryDelay:retryDelay,attemptTimeout:attemptTimeout,apple:apple)
+      } catch {
+        try Task.checkCancellation()
+        if !allowOpenMeteo { throw error }
       }
     }
     try Task.checkCancellation()

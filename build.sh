@@ -48,6 +48,7 @@ PY
     lipo build/Aeolian.app/Contents/MacOS/Aeolian -verify_arch arm64
     lipo build/Aeolian.app/Contents/MacOS/Aeolian -verify_arch x86_64
     print -r -- "$IDENTITY" > build/signing-identity.txt
+    python3 scripts/verify-runtime-compatibility.py build/Aeolian.app
     print "Built build/Aeolian.app with Xcode and native WeatherKit"
     exit 0
 fi
@@ -75,6 +76,9 @@ cp -X LICENSE "$app/Contents/Resources/LICENSE.txt"
 cp -X NOTICE.md "$app/Contents/Resources/NOTICE.md"
 cp -X Resources/IntroAudio.mp3 "$app/Contents/Resources/IntroAudio.mp3"
 cp -X Resources/PrivacyInfo.xcprivacy "$app/Contents/Resources/PrivacyInfo.xcprivacy"
+cp -X Resources/AppleWeatherMark.png "$app/Contents/Resources/AppleWeatherMark.png"
+cp -R -X Resources/Sounds "$app/Contents/Resources/Sounds"
+cp -R -X Sources/Aeolian/Strings "$app/Contents/Resources/Strings"
 /usr/bin/xattr -dr com.apple.quarantine "$app/Contents/Resources"
 if [[ -n "${BUNDLE_IDENTIFIER:-}" ]]; then
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_IDENTIFIER" "$app/Contents/Info.plist"
@@ -111,4 +115,5 @@ else
 fi
 codesign --verify --deep --strict "$app"
 if [[ -n "${IDENTITY:-}" ]]; then print -r -- "$IDENTITY" > build/signing-identity.txt; fi
+python3 scripts/verify-runtime-compatibility.py "$app"
 echo "Built $app"

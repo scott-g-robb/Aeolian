@@ -12,6 +12,13 @@ final class MetalRenderingTests: XCTestCase {
     for effect in WeatherEffect.allCases where !effect.usesSnowSimulation && effect != .none {
       let renderer = try WeatherRenderer(device: device, format: .rgba8Unorm, size: SIMD2(960, 600))
       renderer.setEffect(effect)
+      if effect == .fireworks {
+        // Stage a known aerial shell for the generic contrast check. Random
+        // ground-level firecracker strings can naturally finish before this
+        // snapshot; the separate per-style test covers those smaller pops.
+        renderer.simulation.burstFirework(at: SIMD2(480, 370), style: .chrysanthemum, palette: 2, scale: 1)
+        renderer.simulation.stopEmission()
+      }
       let surface = WindowSurface(
         id: 42, frame: CGRect(x: 130, y: 120, width: 560, height: 280),
         blockers: [], cornerRadius: 18, cornerExponent: 2.5, isDock: false)
@@ -19,7 +26,7 @@ final class MetalRenderingTests: XCTestCase {
       renderer.simulation.wind = 36
       // A flock can intentionally pass without landing. Sample its entrance,
       // rather than the later natural lull, when checking bird artwork visibility.
-      for _ in 0..<(effect == .birds ? 180 : 900) { renderer.simulation.step(dt: 1.0 / 60, cursor: SIMD2(-100, -100)) }
+      for _ in 0..<(effect == .birds ? 180 : effect == .fireworks ? 36 : 900) { renderer.simulation.step(dt: 1.0 / 60, cursor: SIMD2(-100, -100)) }
       let target = try texture(device, width: 960, height: 600)
       try render(renderer, target: target, queue: queue)
       let pixels = bytes(target)
@@ -58,7 +65,7 @@ final class MetalRenderingTests: XCTestCase {
         device: device, format: .rgba8Unorm, size: SIMD2(960, 600), seed: seed)
       candidate.setEffect(.clouds)
       candidate.simulation.accumulates = false
-      candidate.simulation.step(dt: 1 / 120, cursor: SIMD2(-1000, -1000))
+      for _ in 0..<2160 { candidate.simulation.step(dt: 1 / 60, cursor: SIMD2(-1000, -1000)) }
       let lower = candidate.simulation.particles.filter {
         $0.motion.w == 2 && $0.rect.y > 100 && $0.rect.y < 400
       }
@@ -87,6 +94,146 @@ final class MetalRenderingTests: XCTestCase {
     XCTAssertGreaterThan(
       fullAlpha, clippedAlpha + 100, "Background wisps disappear beneath application content")
     XCTAssertGreaterThan(clippedAlpha, 100, "Occasional foreground wisps remain visible")
+  }
+
+  func testMaximizedCloudBirthsRenderOnlyInTheNativeBackground() throws {
+    let device = try metalDevice(), queue = try XCTUnwrap(device.makeCommandQueue())
+    let renderer = try WeatherRenderer(device: device, format: .rgba8Unorm, size: SIMD2(960, 600), seed: 6)
+    renderer.setEffect(.clouds)
+    renderer.simulation.scene.includesSky = false
+    renderer.simulation.density = 8
+    for _ in 0..<3600 {
+      renderer.simulation.step(dt: 1/60, cursor: SIMD2(-1000, -1000))
+      if renderer.simulation.particles.contains(where: { $0.life.z == 0 && $0.life.x > 6 }) { break }
+    }
+    XCTAssertTrue(renderer.hasForegroundContent, "The normal cloud distribution includes foreground wisps")
+    let target = try texture(device, width: 960, height: 600)
+    renderer.particlesBehindWindows = true
+    XCTAssertFalse(renderer.hasForegroundContent)
+    XCTAssertTrue(renderer.hasBackgroundAtmosphere)
+    try render(renderer, target: target, queue: queue, placement: .foreground)
+    XCTAssertFalse(bytes(target).enumerated().contains { $0.offset % 4 == 3 && $0.element > 0 },
+      "New wisps must produce no pixels in front of a maximized window")
+    try render(renderer, target: target, queue: queue, placement: .nativeBackground)
+    XCTAssertTrue(bytes(target).enumerated().contains { $0.offset % 4 == 3 && $0.element > 0 },
+      "The same wisps remain visible on exposed desktop behind the window")
+    renderer.particlesBehindWindows = false
+    try render(renderer, target: target, queue: queue, placement: .foreground)
+    XCTAssertTrue(bytes(target).enumerated().contains { $0.offset % 4 == 3 && $0.element > 0 })
+  }
+
+  func testSunbeamDustNeverDrawsInTheForegroundIncludingSecondarySunlight() throws {
+    let device = try metalDevice(), queue = try XCTUnwrap(device.makeCommandQueue())
+    let target = try texture(device, width: 960, height: 600)
+    let renderer = try WeatherRenderer(device: device, format: .rgba8Unorm, size: SIMD2(960, 600), seed: 6)
+    renderer.setEffect(.none)
+    renderer.simulation.scene.sunlight = 1
+    renderer.simulation.scene.includesSky = false
+    for _ in 0..<600 { renderer.simulation.step(dt: 1/60, cursor: SIMD2(-1000, -1000)) }
+    // Stop new shafts while retaining the already suspended dust particles.
+    renderer.simulation.scene.sunlight = 0
+    renderer.simulation.step(dt: 1/60, cursor: SIMD2(-1000, -1000))
+    XCTAssertFalse(renderer.simulation.particles.isEmpty)
+    XCTAssertTrue(renderer.simulation.particles.allSatisfy { $0.motion.w == 3 })
+    XCTAssertTrue(renderer.hasBackgroundAtmosphere)
+    XCTAssertFalse(renderer.hasForegroundContent)
+    try render(renderer, target: target, queue: queue, placement: .foreground)
+    XCTAssertFalse(bytes(target).enumerated().contains { $0.offset % 4 == 3 && $0.element > 0 },
+      "Dust must produce no pixels over application content, even in mixed live weather")
+    try render(renderer, target: target, queue: queue, placement: .nativeBackground)
+    XCTAssertTrue(bytes(target).enumerated().contains { $0.offset % 4 == 3 && $0.element > 0 },
+      "Subtle dust remains on the exposed desktop")
+  }
+
+  func testFireworksRenderBehindNativeWindowsAndRemainVisibleOnLightAndDarkDesktop() throws {
+    let device = try metalDevice(), queue = try XCTUnwrap(device.makeCommandQueue())
+    let target = try texture(device, width: 960, height: 600)
+    let renderer = try WeatherRenderer(device: device, format: .rgba8Unorm, size: SIMD2(960, 600), seed: 7)
+    renderer.setEffect(.fireworks)
+    for _ in 0..<330 { renderer.simulation.step(dt: 1/60, cursor: SIMD2(-1000, -1000)) }
+    XCTAssertTrue(renderer.simulation.particles.contains { $0.motion.w == 17 })
+    XCTAssertTrue(renderer.hasBackgroundAtmosphere); XCTAssertFalse(renderer.hasForegroundContent)
+    try render(renderer, target: target, queue: queue, placement: .foreground)
+    XCTAssertFalse(bytes(target).enumerated().contains { $0.offset % 4 == 3 && $0.element > 0 })
+    try render(renderer, target: target, queue: queue, placement: .nativeBackground)
+    XCTAssertTrue(bytes(target).enumerated().contains { $0.offset % 4 == 3 && $0.element > 0 })
+    for (name, level) in [("dark", 0.025), ("light", 0.96)] {
+      try render(renderer, target: target, queue: queue, background: MTLClearColorMake(level, level, level, 1))
+      let result = bytes(target), ground = Int((level * 255).rounded())
+      let visible = stride(from: 0, to: result.count, by: 4).filter {
+        max(abs(Int(result[$0])-ground), abs(Int(result[$0+1])-ground), abs(Int(result[$0+2])-ground)) > 8
+      }.count
+      XCTAssertGreaterThan(visible, 200)
+      if let output = ProcessInfo.processInfo.environment["ATMOS_RENDER_DIR"] {
+        try export(result, width: 960, height: 600, path: "\(output)/fireworks-\(name).png")
+      }
+    }
+  }
+
+  func testEachRealFireworkStyleHasVisibleDistinctArtworkBehindWindows() throws {
+    let device = try metalDevice(), queue = try XCTUnwrap(device.makeCommandQueue())
+    var drawings = Set<Data>()
+    for style in FireworkStyle.allCases {
+      let renderer = try WeatherRenderer(device: device, format: .rgba8Unorm, size: SIMD2(960, 600), seed: 71)
+      renderer.setEffect(.fireworks)
+      renderer.simulation.burstFirework(at: SIMD2(480, style == .firecrackers ? 90 : 370),
+        style: style, palette: style.rawValue, scale: 1)
+      renderer.simulation.stopEmission()
+      for _ in 0..<24 { renderer.simulation.step(dt: 1/60, cursor: SIMD2(-1000, -1000)) }
+      let target = try texture(device, width: 960, height: 600)
+      XCTAssertFalse(renderer.hasForegroundContent, "\(style)")
+      try render(renderer, target: target, queue: queue, background: MTLClearColorMake(0.025, 0.025, 0.025, 1))
+      let result = bytes(target)
+      XCTAssertGreaterThan(stride(from: 0, to: result.count, by: 4).filter {
+        max(result[$0], result[$0+1], result[$0+2]) > 20
+      }.count, style == .firecrackers ? 8 : 50, "\(style)")
+      drawings.insert(Data(result))
+      if let output = ProcessInfo.processInfo.environment["ATMOS_RENDER_DIR"] {
+        try export(result, width: 960, height: 600, path: "\(output)/style-\(style).png")
+      }
+    }
+    XCTAssertEqual(drawings.count, FireworkStyle.allCases.count)
+  }
+
+  func testExportFireworkMotionWhenRequested() throws {
+    guard let output = ProcessInfo.processInfo.environment["AEOLIAN_FIREWORK_PREVIEW"] else {
+      throw XCTSkip("Opt-in actual-renderer animation export")
+    }
+    let device = try metalDevice(), queue = try XCTUnwrap(device.makeCommandQueue())
+    let renderer = try WeatherRenderer(device: device, format: .rgba8Unorm, size: SIMD2(1280, 800), seed: 5)
+    renderer.setEffect(.fireworks)
+    let name = ProcessInfo.processInfo.environment["AEOLIAN_FIREWORK_STYLE"] ?? "willow"
+    renderer.simulation.launchFirework(style: FireworkStyle.allCases.first { String(describing: $0) == name } ?? .willow)
+    let target = try texture(device, width: 1280, height: 800)
+    for frame in 0..<330 {
+      for _ in 0..<2 { renderer.simulation.step(dt: 1/60, cursor: SIMD2(-1000, -1000)) }
+      try render(renderer, target: target, queue: queue, background: MTLClearColorMake(0.008, 0.011, 0.018, 1))
+      try export(bytes(target), width: 1280, height: 800, path: String(format: "%@/frame-%04d.png", output, frame))
+      XCTAssertFalse(renderer.hasForegroundContent)
+    }
+  }
+
+  func testMaximizedWindowsHideExistingWildlifeAndTrailsWithoutRestartingThem() throws {
+    let device = try metalDevice(), queue = try XCTUnwrap(device.makeCommandQueue())
+    for effect in WeatherEffect.wildlife {
+      let renderer = try WeatherRenderer(device: device, format: .rgba8Unorm, size: SIMD2(960, 600), seed: 7)
+      renderer.setEffect(effect)
+      for _ in 0..<180 { renderer.simulation.step(dt: 1/60, cursor: SIMD2(-1000, -1000)) }
+      let count = renderer.simulation.particleCount, decorations = renderer.simulation.decorations.count
+      XCTAssertTrue(renderer.hasForegroundContent, effect.title)
+      renderer.quietForeground = true
+      XCTAssertFalse(renderer.hasForegroundContent, effect.title)
+      XCTAssertTrue(renderer.hasBackgroundAtmosphere, effect.title)
+      XCTAssertEqual(renderer.simulation.particleCount, count)
+      XCTAssertEqual(renderer.simulation.decorations.count, decorations)
+      let target = try texture(device, width: 960, height: 600)
+      try render(renderer, target: target, queue: queue, placement: .foreground)
+      XCTAssertFalse(bytes(target).enumerated().contains { $0.offset % 4 == 3 && $0.element > 0 }, effect.title)
+      try render(renderer, target: target, queue: queue, placement: .nativeBackground)
+      XCTAssertTrue(bytes(target).enumerated().contains { $0.offset % 4 == 3 && $0.element > 0 }, effect.title)
+      renderer.quietForeground = false
+      XCTAssertTrue(renderer.hasForegroundContent, effect.title)
+    }
   }
 
   func testFogIsBroaderThanWispsAndStaysBehindWindowContent() throws {
@@ -1232,10 +1379,34 @@ final class MetalRenderingTests: XCTestCase {
     if let output=ProcessInfo.processInfo.environment["ATMOS_RENDER_DIR"] {try export(pixels,width:900,height:600,path:"\(output)/organic-liquid-shapes.png")}
   }
 
+  func testCanopySpecializationPreservesPixels() throws {
+    let device = try metalDevice(), queue = try XCTUnwrap(device.makeCommandQueue())
+    let renderer = try WeatherRenderer(device: device, format: .rgba8Unorm, size: SIMD2(1512, 982), seed: 77181)
+    renderer.setEffect(.lightning)
+    renderer.simulation.scene.manualCloudCover = 1
+    renderer.simulation.wind = 48
+    for _ in 0..<90 { renderer.simulation.step(dt: 1/60, cursor: SIMD2(-1000, -1000)) }
+    let target = try texture(device, width: 3024, height: 1964)
+    let recording = ProcessInfo.processInfo.environment["AEOLIAN_PROFILE_CANOPY"] != nil
+    func snapshot(_ specialized: Bool) throws -> [UInt8] {
+      renderer.usesCanopySpecialization = specialized
+      let times = try (0..<(recording ? 60 : 1)).map { _ in
+        try render(renderer, target: target, queue: queue, placement: .nativeBackground)
+      }
+      if recording { print("Canopy specialization \(specialized), median GPU ms \(times.sorted()[times.count/2])") }
+      return bytes(target)
+    }
+    let generic = try snapshot(false)
+    let specialized = try snapshot(true)
+    XCTAssertGreaterThan(stride(from: 3, to: specialized.count, by: 4).filter { specialized[$0] > 20 }.count, 10_000)
+    let difference = zip(generic, specialized).reduce(0) { max($0, abs(Int($1.0)-Int($1.1))) }
+    XCTAssertLessThanOrEqual(difference, 1)
+  }
+
   func testRestoredCloudVolumeMatchesTheOriginalAppearance() throws {
     let device = try metalDevice(), queue = try XCTUnwrap(device.makeCommandQueue())
-    let start = try XCTUnwrap(weatherShaderSource.range(of: "    if(in.kind==2.0 || in.kind==7.0 || in.kind==12.0) {"))
-    let end = try XCTUnwrap(weatherShaderSource.range(of: "    if(in.kind==13.0) {", range: start.upperBound..<weatherShaderSource.endIndex))
+    let start = try XCTUnwrap(weatherShaderSource.range(of: "    if(kind==2.0 || kind==7.0 || kind==12.0) {"))
+    let end = try XCTUnwrap(weatherShaderSource.range(of: "    if(kind==13.0) {", range: start.upperBound..<weatherShaderSource.endIndex))
     // Compare the original volume/lighting at the same wind-advected coordinates.
     // 0.14.4 deliberately changes motion, not cloud density, shading or artwork.
     let referenceVolume = originalCloudVolumeFragment
@@ -1383,7 +1554,8 @@ final class MetalRenderingTests: XCTestCase {
   @discardableResult
   private func render(
     _ renderer: WeatherRenderer, target: MTLTexture, queue: MTLCommandQueue,
-    background: MTLClearColor = MTLClearColorMake(0, 0, 0, 0)
+    background: MTLClearColor = MTLClearColorMake(0, 0, 0, 0),
+    placement: WeatherRenderer.AtmospherePlacement = .all
   ) throws -> Double {
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = target
@@ -1392,7 +1564,9 @@ final class MetalRenderingTests: XCTestCase {
     pass.colorAttachments[0].clearColor = background
     let command = try XCTUnwrap(queue.makeCommandBuffer())
     let encoder = try XCTUnwrap(command.makeRenderCommandEncoder(descriptor: pass))
-    renderer.encode(with: encoder, light: SIMD3(repeating: 1))
+    renderer.prepare(light: SIMD3(repeating: 1))
+    renderer.encodeWater(with: encoder, includeGround: true)
+    renderer.encodeAtmosphere(with: encoder, includeGround: true, placement: placement)
     encoder.endEncoding()
     if target.storageMode == .managed {
       let blit = try XCTUnwrap(command.makeBlitCommandEncoder())

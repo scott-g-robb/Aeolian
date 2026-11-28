@@ -82,6 +82,24 @@
 			<key>fileRef</key>
 			<string>90C1704B071F21BC18B70630</string>
 		</dict>
+		<key>9CF6D2CA58F0144B5D8D89F4</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/App/AppVersion.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>F2A35CB11337692F413769FC</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>9CF6D2CA58F0144B5D8D89F4</string>
+		</dict>
 		<key>AD07198BBBD261567E08F771</key>
 		<dict>
 			<key>isa</key>
@@ -135,6 +153,24 @@
 			<string>PBXBuildFile</string>
 			<key>fileRef</key>
 			<string>938318F9BD93949B4C841D6C</string>
+		</dict>
+		<key>F7B0A3270F65C05B3553BACF</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/App/EffectAudio.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>476C253E85A37CB62D6F0903</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>F7B0A3270F65C05B3553BACF</string>
 		</dict>
 		<key>04C375E77AC4D70079F22C4F</key>
 		<dict>
@@ -208,6 +244,24 @@
 			<key>fileRef</key>
 			<string>6B388C9E1B93D974EF934A58</string>
 		</dict>
+		<key>5E016C28482E8AB8776979A7</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/App/RainAudioSource.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>B4B2588F9A3C3A71BAAF6F27</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>5E016C28482E8AB8776979A7</string>
+		</dict>
 		<key>AAD63CEB0A63107D23950F68</key>
 		<dict>
 			<key>isa</key>
@@ -244,6 +298,42 @@
 			<key>fileRef</key>
 			<string>05E73385449A2F1BA7899745</string>
 		</dict>
+		<key>DB856ED60F81053049FA6776</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/App/StoreUpdateService.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>F53D97270B413D6DB2D243FB</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>DB856ED60F81053049FA6776</string>
+		</dict>
+		<key>3946CE22414BA0DD4B2DCBDF</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/App/StoreUpdater.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>04DF0083563717E34B349B97</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>3946CE22414BA0DD4B2DCBDF</string>
+		</dict>
 		<key>CEF836AE06FD0B421CF13CF5</key>
 		<dict>
 			<key>isa</key>
@@ -279,6 +369,24 @@
 			<string>PBXBuildFile</string>
 			<key>fileRef</key>
 			<string>1D95346D32188A5A5791DD60</string>
+		</dict>
+		<key>19AE00D5C0525C927B2F648B</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/Desktop/DockShelfCapture.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>A12DBB2705779DC59253DFD3</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>19AE00D5C0525C927B2F648B</string>
 		</dict>
 		<key>5535D715A339887D599AE50F</key>
 		<dict>
@@ -748,6 +856,24 @@
 			<key>fileRef</key>
 			<string>27C8672E2B50E046982B1EB9</string>
 		</dict>
+		<key>2C1536A69D7BD30C2195A4AF</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/Rendering/WindowDecorationFade.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>1C1A8CB33D55E73317A626CE</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>2C1536A69D7BD30C2195A4AF</string>
+		</dict>
 		<key>5852524F041C4CC702FCDEE6</key>
 		<dict>
 			<key>isa</key>
@@ -801,6 +927,24 @@
 			<string>PBXBuildFile</string>
 			<key>fileRef</key>
 			<string>095D9CCA0251DACE4019BDFA</string>
+		</dict>
+		<key>ECD0FF304BCA583A75B64451</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/Simulation/FireworkShow.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>120EAAE29E0366128D10FC20</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>ECD0FF304BCA583A75B64451</string>
 		</dict>
 		<key>C8E97B82F40EA351A60AF8A3</key>
 		<dict>
@@ -946,6 +1090,24 @@
 			<key>fileRef</key>
 			<string>97E19EC576CF86D44276E316</string>
 		</dict>
+		<key>E5E9A6D66392727A675548FF</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/UI/AccentColourPopover.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>681C57A835D00B72D229CF51</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>E5E9A6D66392727A675548FF</string>
+		</dict>
 		<key>478BE3395208D4A6FC20DEFC</key>
 		<dict>
 			<key>isa</key>
@@ -981,6 +1143,24 @@
 			<string>PBXBuildFile</string>
 			<key>fileRef</key>
 			<string>849530A97E51C095074ECB1F</string>
+		</dict>
+		<key>B2F0CE0D01206A5DCB6A7B13</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/UI/AppLanguage.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>4EC4E27E2B6D9DCE9A47E1F1</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>B2F0CE0D01206A5DCB6A7B13</string>
 		</dict>
 		<key>BE241AAE5633730526B217EF</key>
 		<dict>
@@ -1252,6 +1432,24 @@
 			<key>fileRef</key>
 			<string>E98107EA3A5DED205059B17C</string>
 		</dict>
+		<key>203F92015E658D6D9ACE2924</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/Weather/FireworkCalendar.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>D97C7214A8D68C97BA9BFFA6</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>203F92015E658D6D9ACE2924</string>
+		</dict>
 		<key>84C75BED728CEAE3103C7776</key>
 		<dict>
 			<key>isa</key>
@@ -1484,17 +1682,23 @@
 				<string>CE9A432028008D95BEE4692A</string>
 				<string>C6DEE121698F6A9793990819</string>
 				<string>90C1704B071F21BC18B70630</string>
+				<string>9CF6D2CA58F0144B5D8D89F4</string>
 				<string>AD07198BBBD261567E08F771</string>
 				<string>1A38CF7802AC53D5D7086514</string>
 				<string>938318F9BD93949B4C841D6C</string>
+				<string>F7B0A3270F65C05B3553BACF</string>
 				<string>04C375E77AC4D70079F22C4F</string>
 				<string>53A1C620EEE64AFCF9E95AA2</string>
 				<string>77321C6D3890C5135582812E</string>
 				<string>6B388C9E1B93D974EF934A58</string>
+				<string>5E016C28482E8AB8776979A7</string>
 				<string>AAD63CEB0A63107D23950F68</string>
 				<string>05E73385449A2F1BA7899745</string>
+				<string>DB856ED60F81053049FA6776</string>
+				<string>3946CE22414BA0DD4B2DCBDF</string>
 				<string>CEF836AE06FD0B421CF13CF5</string>
 				<string>1D95346D32188A5A5791DD60</string>
+				<string>19AE00D5C0525C927B2F648B</string>
 				<string>5535D715A339887D599AE50F</string>
 				<string>88980CFFF767A3A6D05CE7CF</string>
 				<string>C5AC2CFAD734D7D3AC5B2F09</string>
@@ -1521,9 +1725,11 @@
 				<string>BAD835B096B66679883C0430</string>
 				<string>2768DBB56659469D2F5EA770</string>
 				<string>27C8672E2B50E046982B1EB9</string>
+				<string>2C1536A69D7BD30C2195A4AF</string>
 				<string>5852524F041C4CC702FCDEE6</string>
 				<string>CC177CBCD0C1EA87C5D7F2AC</string>
 				<string>095D9CCA0251DACE4019BDFA</string>
+				<string>ECD0FF304BCA583A75B64451</string>
 				<string>C8E97B82F40EA351A60AF8A3</string>
 				<string>6FBC48672E7D5DBD0B1A4014</string>
 				<string>B2AA9C4CA0B9834761018DF7</string>
@@ -1532,8 +1738,10 @@
 				<string>1DD36D8E019DF21F05845B75</string>
 				<string>0CC12BDB214F150B19855F29</string>
 				<string>97E19EC576CF86D44276E316</string>
+				<string>E5E9A6D66392727A675548FF</string>
 				<string>478BE3395208D4A6FC20DEFC</string>
 				<string>849530A97E51C095074ECB1F</string>
+				<string>B2F0CE0D01206A5DCB6A7B13</string>
 				<string>BE241AAE5633730526B217EF</string>
 				<string>86F65BD91CED9B406AAF61EB</string>
 				<string>1DFCAA30B8595FE391798648</string>
@@ -1549,6 +1757,7 @@
 				<string>2C46E9C841E3F53B9076C286</string>
 				<string>24049A25AFECE3362E30F916</string>
 				<string>E98107EA3A5DED205059B17C</string>
+				<string>203F92015E658D6D9ACE2924</string>
 				<string>84C75BED728CEAE3103C7776</string>
 				<string>1BE06978CA7984FDF09AFC84</string>
 				<string>0EEF15FF2B821EF7D742F58C</string>
@@ -1601,17 +1810,23 @@
 				<string>37283F0CC85F9CD4C78DD46C</string>
 				<string>330A036C19B7BC28BDF206EB</string>
 				<string>7BA12424431B6CA5FE9DC132</string>
+				<string>F2A35CB11337692F413769FC</string>
 				<string>8B0A061A78E94B139AADBD86</string>
 				<string>2FA0C1D893273A8DF3F3B14F</string>
 				<string>26F1C332B5C08A5E78D5B2EF</string>
+				<string>476C253E85A37CB62D6F0903</string>
 				<string>B2634E47A94858F9A72EA0B6</string>
 				<string>F592DDED9C9D804961228B25</string>
 				<string>B0F198BDE086781C2DB1629A</string>
 				<string>61E8208AAA2FDC01AC4E57C6</string>
+				<string>B4B2588F9A3C3A71BAAF6F27</string>
 				<string>7CDAE0F68E31E89678BEDE45</string>
 				<string>D44A94E1CEBFC0C1AE7FBFF2</string>
+				<string>F53D97270B413D6DB2D243FB</string>
+				<string>04DF0083563717E34B349B97</string>
 				<string>F587E9ABA0727C91A97F7C45</string>
 				<string>4CBF496BA93674031E33CF09</string>
+				<string>A12DBB2705779DC59253DFD3</string>
 				<string>9A6BE2AD575BBB01962260AC</string>
 				<string>E980DB074679068EB3A2DCC4</string>
 				<string>0D614EBAF5FE831E125C431B</string>
@@ -1638,9 +1853,11 @@
 				<string>D1229B0B7CB0BAEE3B0F2154</string>
 				<string>EE3F6395CDDE51C69AFC6101</string>
 				<string>25478E7E88EF86116D6F2F06</string>
+				<string>1C1A8CB33D55E73317A626CE</string>
 				<string>27064F1ED12097A3508EB945</string>
 				<string>358ED632D7A57B105AF3510C</string>
 				<string>FCC9D9188F8DDDAD5B079592</string>
+				<string>120EAAE29E0366128D10FC20</string>
 				<string>E7B60CD393348CD08DA940FD</string>
 				<string>B567FAC15028E7AC7305FF42</string>
 				<string>11873F762F36F0589766C925</string>
@@ -1649,8 +1866,10 @@
 				<string>5ED233CED9F6FE9FF117DA1B</string>
 				<string>4F7A75751DAE059D292EA7B9</string>
 				<string>00D7A4E6FC99260BC3609CC7</string>
+				<string>681C57A835D00B72D229CF51</string>
 				<string>A0773BFB110C5D8E893B2E5B</string>
 				<string>BCBFDE08F8D946BB44F64A1F</string>
+				<string>4EC4E27E2B6D9DCE9A47E1F1</string>
 				<string>61DE6F9946F7CDDB8513BEA8</string>
 				<string>5D16D5F09D7CDD0DCA11A88D</string>
 				<string>9CD5FCBA7F77AE7B080A51E7</string>
@@ -1666,6 +1885,7 @@
 				<string>E0C08FBD230AE2228D129DF7</string>
 				<string>474572736858CD323B482229</string>
 				<string>29DDF9DD20B81B6EFB07E925</string>
+				<string>D97C7214A8D68C97BA9BFFA6</string>
 				<string>E8582ECD09AF82B365C893B9</string>
 				<string>599BE507A2DD3301031F5B89</string>
 				<string>6C3FC4FE7849434725C0E9FF</string>
@@ -1713,6 +1933,11 @@ cp -X "$SRCROOT/LICENSE" "$resources/LICENSE.txt"
 cp -X "$SRCROOT/NOTICE.md" "$resources/NOTICE.md"
 cp -X "$SRCROOT/Resources/IntroAudio.mp3" "$resources/IntroAudio.mp3"
 cp -X "$SRCROOT/Resources/PrivacyInfo.xcprivacy" "$resources/PrivacyInfo.xcprivacy"
+cp -X "$SRCROOT/Resources/AppleWeatherMark.png" "$resources/AppleWeatherMark.png"
+rm -rf "$resources/Sounds"
+cp -R -X "$SRCROOT/Resources/Sounds" "$resources/Sounds"
+rm -rf "$resources/Strings"
+cp -R -X "$SRCROOT/Sources/Aeolian/Strings" "$resources/Strings"
 # Remove inherited download metadata only from our newly assembled build resources.
 /usr/bin/xattr -dr com.apple.quarantine "$resources"
 </string>
@@ -1871,6 +2096,10 @@ cp -X "$SRCROOT/Resources/PrivacyInfo.xcprivacy" "$resources/PrivacyInfo.xcpriva
 				</array>
 				<key>COMBINE_HIDPI_IMAGES</key>
 				<string>YES</string>
+				<key>DEBUG_INFORMATION_FORMAT</key>
+				<string>dwarf-with-dsym</string>
+				<key>GCC_GENERATE_DEBUGGING_SYMBOLS</key>
+				<string>YES</string>
 				<key>CODE_SIGN_INJECT_BASE_ENTITLEMENTS</key>
 				<string>NO</string>
 				<key>OTHER_CODE_SIGN_FLAGS</key>
@@ -1917,7 +2146,7 @@ cp -X "$SRCROOT/Resources/PrivacyInfo.xcprivacy" "$resources/PrivacyInfo.xcpriva
 				<key>CODE_SIGN_ENTITLEMENTS</key>
 				<string>Resources/AppStore.entitlements</string>
 				<key>INFOPLIST_FILE</key>
-				<string>Resources/Info.plist</string>
+				<string>build/generated/AppStore-Info.plist</string>
 				<key>GENERATE_INFOPLIST_FILE</key>
 				<string>NO</string>
 				<key>MACOSX_DEPLOYMENT_TARGET</key>
@@ -1963,6 +2192,10 @@ cp -X "$SRCROOT/Resources/PrivacyInfo.xcprivacy" "$resources/PrivacyInfo.xcpriva
 					<string>@executable_path/../Frameworks</string>
 				</array>
 				<key>COMBINE_HIDPI_IMAGES</key>
+				<string>YES</string>
+				<key>DEBUG_INFORMATION_FORMAT</key>
+				<string>dwarf-with-dsym</string>
+				<key>GCC_GENERATE_DEBUGGING_SYMBOLS</key>
 				<string>YES</string>
 				<key>CODE_SIGN_INJECT_BASE_ENTITLEMENTS</key>
 				<string>NO</string>

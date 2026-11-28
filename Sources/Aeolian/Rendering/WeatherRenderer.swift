@@ -21,6 +21,7 @@ final class WeatherRenderer {
   let simulation: WeatherSimulation
   private let device: MTLDevice
   private let particles: MTLRenderPipelineState
+  private let canopy: MTLRenderPipelineState?
   private let water: MTLRenderPipelineState
   private let fallback: MTLTexture
   private var smokeFrames: [MTLBuffer] = []
@@ -38,6 +39,8 @@ final class WeatherRenderer {
   private let liquidPipelines: GPULiquidField.Pipelines?
   private var gpuLiquidField: GPULiquidField?
   var usesGPULiquidField = true
+  var cullsNativeOccluded=true
+  var usesCanopySpecialization = true
   private var capacity = 0
   private var heightCapacity = 0
   private var slot = 0
@@ -64,6 +67,7 @@ final class WeatherRenderer {
     if let reusing {
       windowOccluders = reusing.windowOccluders
       particles = reusing.particles
+      canopy = reusing.canopy
       water = reusing.water
       fallback = reusing.fallback
       smokePipelines = reusing.smokePipelines
@@ -75,7 +79,8 @@ final class WeatherRenderer {
     func pipeline(_ vertex: String, _ fragment: String) throws -> MTLRenderPipelineState {
       let descriptor = MTLRenderPipelineDescriptor()
       descriptor.vertexFunction = library.makeFunction(name: vertex)
-      descriptor.fragmentFunction = library.makeFunction(name: fragment)
+      guard let function = library.makeFunction(name: fragment) else { throw RendererError.unavailable }
+      descriptor.fragmentFunction = function
       let attachment = descriptor.colorAttachments[0]!
       attachment.pixelFormat = format
       attachment.isBlendingEnabled = true
@@ -86,6 +91,7 @@ final class WeatherRenderer {
       return try device.makeRenderPipelineState(descriptor: descriptor)
     }
     particles = try pipeline("weatherVertex", "weatherFragment")
+    canopy = try? pipeline("weatherVertex", "canopyFragment")
     water = try pipeline("waterVertex", "waterFragment")
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(
       pixelFormat: .rgba8Unorm, width: 2, height: 64, mipmapped: false)
@@ -138,6 +144,12 @@ final class WeatherRenderer {
   }
 
   func prepare(light: SIMD3<Float>, atmosphere: Bool = true, command: MTLCommandBuffer? = nil) {
+    if simulation.smoke == nil && simulation.particleCount == 0 && simulation.decorations.isEmpty
+      && (!simulation.effect.hasWater || !simulation.water.contains(where: { $0.top > 0.025 })) {
+      pools.removeAll(keepingCapacity: true)
+      gpuSmoke = nil
+      return
+    }
     if let smoke = simulation.smoke, let command, !gpuSmokeUnavailable {
       if gpuSmoke?.source !== smoke {
         do {
@@ -191,7 +203,7 @@ final class WeatherRenderer {
     if simulation.effect.hasWater && simulation.particles.contains(where: { $0.motion.w == 9 }) {
       let gpuEncoded = usesGPULiquidField && uploadAtmosphere && command.map {
         gpuLiquidField?.encode(particles: buffer, count: simulation.particleCount,
-          output: liquidFrames[frameIndex], command: $0) ?? false
+          output: liquidFrames[frameIndex], command: $0, occluders:particlesBehindWindows && cullsNativeOccluded ? windowOccluders:[]) ?? false
       } == true
       if !gpuEncoded {
         if liquidNeighbourCache == nil {
@@ -258,20 +270,25 @@ final class WeatherRenderer {
   }
 
   var particlesBehindWindows = false
+  var quietForeground = false
   func inheritEntrance(from previous: WeatherRenderer) {
     startedAt = simulation.elapsed - (previous.simulation.elapsed-previous.startedAt)
   }
   enum AtmospherePlacement { case all, foreground, nativeBackground }
   private func isNativeAtmosphere(_ p: WeatherParticle) -> Bool {
     // All mist belongs behind native desktop objects, including its wisps.
-    // Cloud wisps retain their existing foreground/background distribution.
-    (particlesBehindWindows && (p.motion.w == 0 || p.motion.w == 1 || p.motion.w == 5 || p.motion.w == 9))
+    // A depth-specific cloud scene keeps new wisps behind maximized windows;
+    // the outgoing scene preserves the depth of already visible wisps.
+    (particlesBehindWindows && (p.motion.w == 0 || p.motion.w == 1 || p.motion.w == 2 || p.motion.w == 5 || p.motion.w == 9))
+      || (quietForeground && (p.motion.w == 2 || p.motion.w == 4 || p.motion.w == 6 || p.motion.w == 13 || p.motion.w == 14))
       || simulation.effect == .mist || p.motion.w == 15 || p.motion.w == 12 || p.motion.w == 7
+      || p.motion.w == 3 // Sunlit dust always belongs to the desktop, behind native windows.
+      || p.motion.w == 16 || p.motion.w == 17 || p.motion.w == 18 // Fireworks and their ember wakes stay behind native objects.
       || (p.motion.w == 2 && p.life.z > 0.5)
   }
   var hasBackgroundAtmosphere: Bool {
     simulation.decorations.contains(where: isNativeAtmosphere)
-      || ((particlesBehindWindows || simulation.effect == .mist || simulation.effect == .clouds) && simulation.particles.contains(where: isNativeAtmosphere))
+      || simulation.particles.contains(where: isNativeAtmosphere)
   }
   var hasForegroundContent: Bool {
     if simulation.effect.hasWater { return true }
@@ -286,7 +303,12 @@ final class WeatherRenderer {
     drawDecorations(encoder: encoder, uniforms: uniforms, ground: includeGround ? nil : false, placement: placement)
     var particleUniforms = uniforms
     if simulation.effect == .mist { particleUniforms.opacity *= simulation.fogAmount }
-    let volumes = simulation.effect == .mist || simulation.effect == .clouds || particlesBehindWindows
+    if simulation.effect == .fireworks {
+      if placement != .foreground {drawSprites(encoder:encoder,uniforms:particleUniforms,start:0,count:simulation.particleCount,nativeOcclusion:placement == .nativeBackground)}
+      return
+    }
+    let volumes = simulation.effect == .mist || simulation.effect == .clouds || particlesBehindWindows || quietForeground
+      || simulation.particles.contains { $0.motion.w == 3 || $0.motion.w == 16 || $0.motion.w == 17 || $0.motion.w == 18 }
     if placement == .nativeBackground && !volumes { return }
     if placement == .all || !volumes {
       drawSprites(encoder: encoder, uniforms: particleUniforms, start: 0, count: simulation.particleCount)
@@ -311,9 +333,11 @@ final class WeatherRenderer {
     if windowOccluders.isEmpty {
       var empty = SIMD4<Float>.zero
       encoder.setFragmentBytes(&empty, length: 16, index: 5)
+      encoder.setVertexBytes(&empty,length:16,index:2)
     } else {
       windowOccluders.withUnsafeBytes {
         encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 5)
+        encoder.setVertexBytes($0.baseAddress!,length:$0.count,index:2)
       }
     }
     if let gpuSmoke {
@@ -389,7 +413,8 @@ final class WeatherRenderer {
         &blockers, length: blockers.count * MemoryLayout<SIMD4<Float>>.stride, index: 3)
       drawSprites(
         encoder: encoder, uniforms: u, start: simulation.particleCount + i, count: 1,
-        clearBlockers: false, nativeOcclusion: placement == .nativeBackground)
+        clearBlockers: false, nativeOcclusion: placement == .nativeBackground,
+        onlyCanopy: sprite.motion.w == 12)
     }
   }
 
@@ -401,18 +426,19 @@ final class WeatherRenderer {
 
   private func drawSprites(
     encoder: MTLRenderCommandEncoder, uniforms: WeatherUniforms, start: Int, count: Int,
-    clearBlockers: Bool = true, nativeOcclusion: Bool = false
+    clearBlockers: Bool = true, nativeOcclusion: Bool = false, onlyCanopy: Bool = false
   ) {
     guard count > 0 else { return }
     var u = uniforms
     u.details.w = simulation.sky.maskPhase
     u.screen.w = nativeOcclusion ? 0 : Float(windowOccluders.count)
+    u.viewport.z = nativeOcclusion && cullsNativeOccluded ? Float(windowOccluders.count):0
     if simulation.dynamics != nil || simulation.scene.manualCloudCover != nil {
       u.climate = SIMD4(simulation.sky.threshold, simulation.dynamics?.haze ?? 0, simulation.wind, 1)
       u.details.w = simulation.sky.maskPhase
     }
     encoder.setFragmentTexture(reflection ?? fallback, index: 0)
-    encoder.setRenderPipelineState(particles)
+    encoder.setRenderPipelineState(onlyCanopy && usesCanopySpecialization ? canopy ?? particles : particles)
     encoder.setVertexBuffer(frames[atmosphereIndex], offset: 0, index: 0)
     encoder.setFragmentBuffer(liquidFrames[atmosphereIndex],offset:0,index:6)
     encoder.setVertexBytes(&u, length: MemoryLayout<WeatherUniforms>.stride, index: 1)
@@ -441,6 +467,7 @@ final class WeatherRenderer {
   }
 
   private func updatePointer() {
+    guard simulation.cursorEnabled else {return}
     // System cursor/image queries can block the render thread. Reuse the cached
     // reflection while interacting; refresh its appearance when movement settles.
     guard pointerTexture == nil || simulation.interaction.z<0.15 else {return}

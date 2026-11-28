@@ -1,5 +1,59 @@
 # Aeolian changes
 
+## 0.15.1 — Review stability and updates
+
+- Build 94 renders live rain and drizzle only when Apple Weather reports measurable current precipitation. Splash volume follows local water depth, so shallow puddles stay quiet.
+
+- Build 93 keeps wildlife and existing wisps behind maximised work windows and suspends brush interactions across the covered display. Native background rendering avoids the covered interior.
+- Rain uses a quieter, softer drizzle layer. Short, synced lightning claps precede rolling thunder by 0.4–6 seconds. Splashes and thunder have reserved voices and briefly bring rain down in the mix.
+- Setup can be skipped after it has previously been completed. Setup and Settings offer ten interface languages with automatic macOS language selection.
+- Live Weather uses Apple Weather in both distributions and shows rain when Apple reports measured precipitation with a cloudy condition. Settings remove redundant source, reflection and permission controls.
+
+- Build 92 keeps leaves in a shallow mat on window and Dock ledges. Floating leaves settle at the same density when water dries. Cloud wisps drift longer, with slower fades and staggered arrivals. It preserves the dense water contour while reducing the work needed to select its neighbours and specialize cloud shading.
+
+- Build 91 samples audible rain impacts while tracking rainfall activity from real collisions. Strikes and cursor splashes retain their dedicated voices. Launch gain gets a small increase.
+- Dock geometry checks Screenshot Access at capture cadence, keeping repeated permission queries out of the display loop. Smoke projection advances the same eight iterations using fewer GPU dispatches, and fireworks skip shading their transparent edges.
+- The rainbow swatch opens an anchored HSV, RGB and hex colour picker. The popup dismisses on outside clicks or when leaving the page.
+
+- Build 90 makes launch whooshes much quieter and softer, and groups closely timed launches into one cue. Water interaction splashes have reserved audio voices and stronger gain; continued fast cursor strokes and real lightning splashes now remain audible over heavy rain.
+- Audio engine preparation, playback changes and mute resets run on a dedicated queue. Moving the volume slider no longer refreshes display/capture activity or rebuilds the complete menu.
+- A foreground maximised window now blocks cursor interactions with the leaves and water behind it. Crossing its edge resets cursor history to prevent a phantom sweep.
+- Frost and mist prepare to hide as the pointer reaches a minimise control, before Genie starts. Prediction affects decoration only; real deposits and window surfaces remain in place until minimisation. The existing smooth restoration is retained.
+- The rainbow accent swatch opens the native colour picker and saves an arbitrary custom accent for onboarding and later personalisation.
+- Regular live-weather refreshes align to local :00, :10, :20, :30, :40 and :50, including after clock/time-zone changes. Startup, manual fetches and bounded recovery remain prompt. Exact celebration boundaries retain their independent timer.
+- Profiling accumulated water exposed the liquid-neighbour solver as the main simulation cost. Deeply occluded background liquid retains native-rate advection while exposed water and a 72-point edge margin keep the full neighbour solve. Native background quads and hidden liquid-contour reconstruction skip covered geometry without reducing exposed artwork, resolution, particle count or refresh rate. Conservative whole-cell rejection also trims redundant solver work.
+
+- Build 89 adds 32 coordinated fireworks phrases with shuffled, mirrored, colour-themed variations, simultaneous breaks at planned screen regions and overlapping transitions. Custom atmospheres can save Random or Patterns in Advanced; Live Weather celebrations use Patterns.
+- Rain uses preloaded wet-concrete texture and collision recordings in one allocation-free AVAudioEngine source with 64 reusable impact voices, stereo positioning, 0.92–1.08× variation, 3–8% impact gains, size/velocity scaling and collision-rate-smoothed ambience. Water impacts retain the smaller droplets; large water arrivals, fast cursor entries and lightning use a splash recording. Rain fades naturally when it ends.
+- Low, high and original firework booms match different shell families. The sharp lightning clap stays with the flash; cloud thunder follows after a random 4–16 seconds.
+- Window frost and mist glow hide immediately on detected minimise mouse-down. Restored decorations wait for the window animation to settle before reforming. Edge-only frost drawing and reused window geometry reduce redundant work without reducing particle counts, resolution or frame rate.
+
+- Audio transients now peak with lightning flashes and firework breaks. Each rocket plays one launch variation; secondary clusters follow their visible splits. Rolling thunder follows after a random 4–16 second delay, and boom volume follows shell size within the existing limiter.
+- Rain audio now comes only from real surface collisions, with quieter, sparser drizzle; the new ambient layer follows measured collision activity.
+
+- Added locally bundled rain, thunder and firework sounds, with 11 separate, collision-triggered droplet hits, bounded pitch variation and a master limiter. Sound follows display activity and has immediate menu mute, a volume slider and onboarding On/Muted choice.
+- Frost, heat and fog light hide from the last real window rectangle immediately on minimise detection. Idle geometry checks detect mouse-down promptly and stale capture pixels cannot retain a bright rectangular halo.
+
+- Custom atmospheres add Fireworks as an Advanced overlay toggle, saved independently of weather, drift and wildlife. Nearby leaves, snow and rain react to size-scaled blast impulses, and existing water ripples without adding volume.
+- Added dahlia and horsetail shell styles alongside the existing eight recipes.
+- Dock surfaces retain one stable identity through helper-window changes, ignore hover magnification geometry, and rebase deposits without throwing or shifting resting leaves horizontally.
+
+- Fixed a crash while preparing live weather after onboarding when a local weather warning is present on affected macOS 27.2 builds. Alert activity now compares numeric timestamps without the missing Foundation `Date.>=` system symbol.
+- Store builds show update availability and last-check time. Public releases use Apple's version feed; TestFlight uses a separate beta version/build/expiry feed, including updates within the same app version. Installation opens the matching Apple client, and failed checks are never reported as up to date.
+- Replaced Explore grobb.dev with Read Privacy Policy, linking directly to the Aeolian privacy section.
+- New cloud wisps now stay behind maximized windows, matching new precipitation and seasonal particles. Existing wisps finish at their original depth, and restoring a window resumes the usual cloud depth distribution.
+- Store Dock accumulation now uses public ScreenCaptureKit geometry with optional Screenshot Access. Cursor helper overlays no longer collect or occlude leaves.
+- Sunbeam dust is smaller and sparser and stays behind native windows. Live weather omits imperceptible sunbeams while preserving the reported condition and icon.
+- Store weather uses Apple Weather only. The free Open-Meteo fallback remains in direct downloads. Bundled official Apple Weather attribution remains visible without an image download.
+- Removed unrelated applications' preference migration and kept weather-warning agency names fully readable.
+- Fireworks includes peonies, chrysanthemums, willows, palms, brocades, splitting crossettes, crackle, firecracker strings, dahlias and horsetails. Shells slow to a ballistic apex before breaking into glowing stars with persistent curved ember wakes. Sizes, colours and timing vary; all remain behind desktop windows and support Reduced Motion.
+- Live Weather adds regional celebration fireworks in 30-minute local-time windows, including New Year at midnight. A reason card links to a Google search of the event. Settings can disable automatic celebrations; manual Fireworks remains available.
+- New Year and other celebrations use overlapping volleys with changing intensity. An optional birthday month/day in customisation adds a 20:00–20:30 birthday display; it stays on this Mac and can be removed by selecting Off.
+- Full-screen browser video below a MacBook camera housing now hides every effect layer, including settled leaves, without requiring Screenshot Access or private Spaces APIs.
+- Birds, butterflies, fireflies and their trails now all yield behind maximized windows, including wildlife already present. Restoring the window preserves their positions and ongoing motion.
+- Ignored stale MetalKit timer callbacks once the native display clock owns a layer, preventing an invalid drawable request during pause and window transitions.
+- Added warning boundary, menu refresh and Store update routing regression tests. Universal packages reject the affected date comparison imports and Store archives retain matching crash symbols for both architectures.
+
 ## 0.15.0 — A little continuity
 
 - The customisation panel gathers into Next, then a rolling wind curl carries the

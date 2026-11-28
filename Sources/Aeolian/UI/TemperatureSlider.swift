@@ -12,7 +12,7 @@ struct TemperatureSlider: NSViewRepresentable {
       target: context.coordinator, action: #selector(Coordinator.changed(_:)))
     slider.isContinuous = true; slider.numberOfTickMarks = 3
     slider.allowsTickMarkValuesOnly = false; slider.controlSize = .small
-    slider.setAccessibilityLabel("Temperature")
+    slider.setAccessibilityLabel(L("Temperature"))
     return slider
   }
   func updateNSView(_ slider: NSSlider, context: Context) {

@@ -5,6 +5,8 @@ struct SetupProgress {
   enum Completion { case skipped, menuBar }
   private(set) var page: Page = .welcome
   private(set) var completion: Completion?
+  let canSkip: Bool
+  init(canSkip: Bool = false) { self.canSkip = canSkip }
   var isPaused: Bool { completion == nil }
   mutating func next() {
     if page == .welcome { page = .permissions }
@@ -15,7 +17,10 @@ struct SetupProgress {
     if page == .permissions { page = .welcome }
     else if page == .customisation { page = .permissions }
   }
-  mutating func skip() { page = .complete; completion = .skipped }
+  mutating func skip() {
+    guard canSkip, page != .complete else { return }
+    page = .complete; completion = .skipped
+  }
   mutating func openedMenu() {
     if page == .menuBar { page = .complete; completion = .menuBar }
   }
@@ -43,6 +48,9 @@ struct SetupProgress {
     installation: String = installationID()) -> Bool {
     defaults.string(forKey: "completedSetupRelease") != release
       || defaults.string(forKey: "completedSetupInstallation") != installation
+  }
+  static func hasCompleted(in defaults: UserDefaults = .standard) -> Bool {
+    defaults.string(forKey: "completedSetupRelease") != nil
   }
   static func complete(in defaults: UserDefaults = .standard, release: String = release,
     installation: String = installationID()) {

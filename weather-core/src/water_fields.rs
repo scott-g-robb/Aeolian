@@ -459,6 +459,10 @@ pub unsafe extern "C" fn sh_drift_surface(
         }
         if water.depth <= 0.16 || water.accepts == 0 {
             item.position[0] = x;
+            if water.accepts != 0 {
+                // Water receded beneath a leaf that is still on its support.
+                item.status = 3;
+            }
             continue;
         }
         if s.flags & 1 != 0 && len(s.vx, s.vy) > 100.0 {

@@ -1,0 +1,32 @@
+{
+  "WetConcreteRain": {
+    "equalPowerCrossfadeSeconds": 0.12,
+    "seamDelta": 0.0150146484375,
+    "source": "wet_concrete_rain_texture (1).wav",
+    "sourceSHA256": "af8940b6d9388623906fda8f37823b998527752a74b8f5ff93288763d4a5aad2"
+  },
+  "WetConcreteDrop": {
+    "peakSeconds": 0.002993197278911565,
+    "samplePeak": 0.350006103515625,
+    "source": "wet_concrete_drop.wav",
+    "sourceSHA256": "12feb3421de36940b0511f0af5d3d1b2ce1842228128228642ef31d499a280e4"
+  },
+  "WaterSplash": {
+    "peakSeconds": 0.002993197278911565,
+    "samplePeak": 0.479156494140625,
+    "source": "WaterSplash.mp3",
+    "sourceSHA256": "efbd4cf764d7b0bd6dc5eb34fb81ce8be5e44f9235db4b591c66e4e06e1520c5"
+  },
+  "LowFireworkBoom": {
+    "peakSeconds": 0.002993197278911565,
+    "samplePeak": 0.288909912109375,
+    "source": "LowFireworkBoom.mp3",
+    "sourceSHA256": "e5e056dd8f51cef99eae6e5790747aa0adb83fc786c88b6aea8de507c96f4465"
+  },
+  "HighFireworkBoom": {
+    "peakSeconds": 0.002993197278911565,
+    "samplePeak": 0.499969482421875,
+    "source": "HighFireworkBoom.mp3",
+    "sourceSHA256": "721314c4c369cadffaa22e7a331ee95901b3b778a645e2ca867fb291a38eaeef"
+  }
+}

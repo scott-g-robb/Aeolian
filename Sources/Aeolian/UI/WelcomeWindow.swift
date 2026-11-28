@@ -21,7 +21,7 @@ final class WelcomeController: NSObject {
   var menuAnchor: () -> CGRect? = { nil }
   var finished: (SetupProgress.Completion) -> Void = { _ in }
   var prepareWeather: () -> Void = {}
-  private(set) var progress = SetupProgress()
+  private(set) var progress = SetupProgress(canSkip: SetupProgress.hasCompleted())
   private var window: SetupWindow?
   private var guide: NSWindow?
   private var departure: NSWindow?
@@ -99,7 +99,7 @@ final class WelcomeController: NSObject {
     progress.back(); changePage(forward: false)
   }
   @objc private func skip() {
-    guard !transitioning else { return }
+    guard !transitioning, progress.canSkip else { return }
     (window?.contentView as? SetupPageView)?.finishEntrance()
     transitioning = true
     progress.skip()
@@ -107,8 +107,14 @@ final class WelcomeController: NSObject {
   }
 
   private func makePage() -> SetupPageView {
-    let view = SetupPageView(frame: CGRect(x: 0, y: 0, width: 520, height: progress.page == .welcome ? 530 : 630),
+    let height: CGFloat = progress.page == .welcome ? 530 : progress.page == .customisation ? 675 : 630
+    let view = SetupPageView(frame: CGRect(x: 0, y: 0, width: 520, height: height),
       page: progress.page, permissions: permissions(), icon: appIcon)
+    view.languageChanged = { [weak self] in
+      guard let self, let window, progress.page == .customisation, !transitioning else { return }
+      window.contentView = makePage()
+    }
+    view.previous.isHidden = progress.page == .welcome && !progress.canSkip
     view.next.target = self; view.next.action = #selector(next)
     view.previous.target = self
     view.previous.action = progress.page == .welcome ? #selector(skip) : #selector(back)
@@ -321,10 +327,12 @@ final class SetupPageView: NSView {
   let previous: NSButton
   private(set) var permissionButtons: [(SetupPermission.Kind, NSButton)] = []
   private var permissionRows: [SetupPermission.Kind: SetupPermissionRow] = [:]
+  var languageChanged: () -> Void = {}
 
   init(frame: CGRect, page: SetupProgress.Page, permissions: [SetupPermission], icon: NSImage? = nil) {
-    previous = NSButton(title: page == .welcome ? "Skip setup" : "Back", target: nil, action: nil)
+    previous = NSButton(title: L(page == .welcome ? "Skip setup" : "Back"), target: nil, action: nil)
     super.init(frame: frame)
+    userInterfaceLayoutDirection = AppLanguage.current.direction
     wantsLayer = true
     layer?.cornerRadius = 28
     layer?.masksToBounds = true
@@ -343,7 +351,7 @@ final class SetupPageView: NSView {
         .flatMap { NSImage(contentsOf: $0) } ?? Bundle.main.image(forResource: "AppIcon")
         ?? NSImage(systemSymbolName: "cloud.sun.fill", accessibilityDescription: "Aeolian")!
       let icon = AeolianArtworkView(image: artwork)
-      icon.setAccessibilityLabel("Aeolian app icon")
+      icon.setAccessibilityLabel(L("Aeolian app icon"))
       icon.translatesAutoresizingMaskIntoConstraints = false
       NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 116),icon.heightAnchor.constraint(equalToConstant: 116)])
       content.addArrangedSubview(icon)
@@ -361,6 +369,7 @@ final class SetupPageView: NSView {
       content.addArrangedSubview(label("Make it yours.", size: 27, weight: .medium))
       content.addArrangedSubview(label("A few personal touches.\nChange these anytime in Settings.", size: 13, color: .secondaryLabelColor))
       let choices=QuickCustomisationView(frame:.zero)
+      choices.languageChanged = { [weak self] in self?.languageChanged() }
       choices.translatesAutoresizingMaskIntoConstraints=false
       content.addArrangedSubview(choices)
       choices.widthAnchor.constraint(equalToConstant:440).isActive=true
@@ -405,7 +414,7 @@ final class SetupPageView: NSView {
       steps.centerXAnchor.constraint(equalTo: centerXAnchor), steps.centerYAnchor.constraint(equalTo: next.centerYAnchor),
       steps.widthAnchor.constraint(equalToConstant: 42), steps.heightAnchor.constraint(equalToConstant: 8),
     ])
-    setAccessibilityLabel(page == .welcome ? "Welcome to Aeolian" : page == .permissions ? "Aeolian permissions" : "Aeolian customisation")
+    setAccessibilityLabel(L(page == .welcome ? "Welcome to Aeolian" : page == .permissions ? "Aeolian permissions" : "Aeolian customisation"))
   }
   required init?(coder: NSCoder) { nil }
   private static var centered: NSParagraphStyle {
@@ -498,7 +507,7 @@ final class SetupPageView: NSView {
   }
   private func label(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular,
     color: NSColor = .labelColor) -> NSTextField {
-    let label = NSTextField(wrappingLabelWithString: text)
+    let label = NSTextField(wrappingLabelWithString: L(text))
     label.font = .systemFont(ofSize: size, weight: weight)
     label.textColor = color; label.alignment = .center
     label.preferredMaxLayoutWidth = 440
@@ -572,10 +581,10 @@ final class AeolianPrimaryButton: NSButton {
   override var title: String { didSet { caption?.stringValue = title; setAccessibilityLabel(title) } }
   init(title: String = "Next") {
     super.init(frame: .zero)
-    self.title = title
+    self.title = L(title)
     isBordered = false
     setAccessibilityLabel(title)
-    let caption = NSTextField(labelWithString: title)
+    let caption = NSTextField(labelWithString: L(title))
     self.caption = caption
     caption.font = .systemFont(ofSize: 13, weight: .medium)
     caption.textColor = .white
@@ -611,9 +620,9 @@ private final class SetupPermissionRow: NSView {
     super.init(frame: .zero)
     let icon = NSImageView(image: NSImage(systemSymbolName: permission.symbol, accessibilityDescription: nil) ?? NSImage())
     icon.contentTintColor = .secondaryLabelColor
-    let title = NSTextField(labelWithString: permission.title)
+    let title = NSTextField(labelWithString: L(permission.title))
     title.font = .systemFont(ofSize: 13, weight: .semibold)
-    let detail = NSTextField(wrappingLabelWithString: permission.detail)
+    let detail = NSTextField(wrappingLabelWithString: L(permission.detail))
     detail.font = .systemFont(ofSize: 11.5); detail.textColor = .secondaryLabelColor
     detail.preferredMaxLayoutWidth = 262
     let text = NSStackView(views: [title, detail])
@@ -643,11 +652,11 @@ private final class SetupPermissionRow: NSView {
     NSColor.labelColor.withAlphaComponent(0.065).setStroke();shape.lineWidth = 0.5;shape.stroke()
   }
   func update(_ permission: SetupPermission) {
-    button.title = permission.granted ? "Allowed" : permission.action
+    button.title = L(permission.granted ? "Allowed" : permission.action)
     button.isEnabled = !permission.granted
     button.image = permission.granted ? NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil) : nil
     button.imagePosition = .imageLeading
-    button.setAccessibilityLabel("\(permission.title): \(button.title)")
+    button.setAccessibilityLabel(L(permission.title) + " · " + button.title)
   }
 }
 

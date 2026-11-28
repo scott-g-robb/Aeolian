@@ -49,7 +49,8 @@ final class SplashMomentum51Tests:XCTestCase {
     let result=particles.withUnsafeMutableBufferPointer {p in surfaces.withUnsafeBufferPointer {s in impacts.withUnsafeMutableBufferPointer {i in
       sh_step_particles(p.baseAddress,1,1,&step,s.baseAddress,nil,i.baseAddress,4)
     }}}
-    XCTAssertEqual(MemoryLayout<SHImpact>.stride,32);XCTAssertEqual(result.impact_count,1)
+    XCTAssertEqual(MemoryLayout<SHImpact>.stride,36);XCTAssertEqual(result.impact_count,1)
+    XCTAssertEqual(impacts[0].size,1,accuracy:0.001)
     XCTAssertEqual(impacts[0].vx,120,accuracy:1);XCTAssertEqual(impacts[0].vy,-800,accuracy:1)
   }
 }

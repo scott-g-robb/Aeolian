@@ -5,7 +5,6 @@ cd "$(dirname "$0")"
 version=${1:?usage: ./release.sh <version> [notes]}
 notes=${2:-"Aeolian $version"}
 repository=${RELEASE_REPOSITORY:-scott-g-robb/Aeolian}
-[[ "$repository" != "mbezruchko/"* ]] || { echo "Set RELEASE_REPOSITORY to your own Aeolian repository." >&2; exit 1; }
 profile=${NOTARY_PROFILE:-atmos}
 export IDENTITY=${IDENTITY:-$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/ { print $2; exit }')}
 [[ "$IDENTITY" == "Developer ID Application:"* ]] || { echo "A Developer ID Application identity is required for public releases." >&2; exit 1; }

@@ -10,13 +10,20 @@
   <a href="#build">Build from source</a>
 </p>
 <p align="center">macOS 14+ · Apple silicon &amp; Intel · Free for noncommercial use</p>
-<p align="center">Current build: <strong>0.15.0 (80)</strong> · <a href="CHANGELOG.md">What's changed since 0.13.2</a></p>
+<p align="center">Current build: <strong>0.15.1 (94)</strong> · <a href="CHANGELOG.md">What's changed since 0.13.2</a></p>
 
 ![Snow, rain, storm clouds, mist, fireflies and autumn leaves rendered by Aeolian](docs/assets/scenes.png)
 
 Aeolian lives in your menu bar and brings interactive weather to your Mac. Snow settles
 on windows. Rain gathers in reflective puddles. Clouds curl around your cursor.
 Choose a scene, or let Live Weather follow the sky outside. Most Cloud Wisps pass behind windows, with occasional foreground billows.
+Fireworks mixes ten real-world effect styles, from small firecracker strings to
+willows and splitting crossettes. Live Weather can add regional celebrations in
+30-minute local-time windows, with New Year starting exactly at midnight. The
+event card explains why and opens a Google search; automatic celebrations can be
+turned off separately in Settings. Celebrations have overlapping volleys and changing
+intensity, with stronger New Year peaks. Add an optional birthday month/day in
+customisation for a 20:00–20:30 display; this information stays on your Mac.
 
 ## Try it
 
@@ -81,7 +88,7 @@ Mist has a continuous low-lying haze, broad rolling banks and diffuse light scat
 that softens the desktop's contrast. All mist stays behind application windows,
 widgets, desktop icons and the Dock, preserving their normal appearance.
 Reported visibility adds a restrained haze even when the main condition is partly
-cloudy. Visibility from Apple Weather and Open-Meteo is normalized to metres; the
+cloudy. Visibility from Apple Weather is normalized to metres; the
 visual density increases gradually as visibility falls. Fog warnings can strengthen
 the same layer. This is an artistic display mapping, not a measured fog simulation.
 Light haze retains the observed clouds and softened sunbeams; denser fog reduces
@@ -103,17 +110,15 @@ shares the window texture cache with water, and can be disabled separately in Se
 Available Apple Weather warnings appear above the current conditions with the issuing
 agency's original text and a details link. Active fog warnings add fog while retaining
 observed cloud cover and precipitation; future and expired warnings do not drive the
-scene. Apple observations and warnings refresh about every five minutes while active.
+scene. Apple observations and warnings refresh at ten-minute clock boundaries while active.
 Failed location or weather requests retry after 1, 2, 3, 5, 15 and then 30 seconds,
 turning Live Weather off after 15 failed attempts. No temporary weather scene is
 selected. Success or an explicit refresh resets the retry budget.
 Location acquisition, retries and timeouts keep working while the menu is open;
 the weather card updates as soon as data arrives. Apple gets two bounded attempts,
-one second apart, before the labelled Open-Meteo fallback. If neither provider works,
-the retry schedule above applies. Cancelled requests cannot replace a newer reading.
-Warning availability depends on WeatherKit and the location. Open-Meteo uses the same
-cloud and rain system, but its [forecast API](https://open-meteo.com/en/docs) does not
-provide official warnings; the menu labels warning data as unavailable.
+one second apart. The retry schedule above applies if those attempts fail. Cancelled
+requests cannot replace a newer reading. Warning availability depends on WeatherKit
+and the location.
 
 Seasonal Drift and Wildlife use distinct conditions rather than a timer or random
 rotation. In autumn, warm, gently breezy, dry weather carries maple seeds; cooler,
@@ -241,6 +246,14 @@ source as puddles; they do not independently start screen capture.
 
 ## Updates
 
+Store and TestFlight builds show update availability and the last-check time in
+the footer too. The Store check reads Apple's published version; the beta check
+compares both version and build against Aeolian's public beta manifest. An
+available update opens the matching Apple client for installation. Network or
+metadata failures say **Couldn't check**, with the attempted check time.
+
+For the direct-download edition:
+
 **Check for Updates…** in the menu bar checks the latest full release at
 [scott-g-robb/Aeolian](https://github.com/scott-g-robb/Aeolian/releases). Releases are
 identified by their **Aeolian X.X.X** names. If newer, Aeolian asks before downloading,
@@ -270,13 +283,11 @@ Failed replacement restores the previous copy. There is no persistent update hel
 
 - **Location Services** is requested through setup or an explicit Live Weather/Refresh action. A more accurate fix and neighbourhood-first place names improve local labels. Weather coordinates are rounded to roughly a kilometre; reverse geocoding uses coordinates rounded to roughly 100 metres. Location and weather readings remain in memory.
 - **Screenshot Access** permits occasional reduced-resolution screenshots for water reflections, fog bloom and heat refraction. No `SCStream`, video or audio recording is used. IOSurface images stay in GPU-accessible memory and are never saved or uploaded. Aeolian windows and off-screen/fully covered windows are excluded. macOS still grants this through its **Screen & System Audio Recording** privacy category and controls any access indicators; screenshot APIs do not provide a promise that no indicator will appear. Stop Sharing/permission revocation is respected until an explicit capture choice resumes it.
-- **Automatic · Apple First** tries Apple on every request, retries it once after a second, then clearly labels any Open-Meteo fallback. Transient fallback checks Apple again after 30 seconds, backing off to five minutes. Selecting Apple also permits this labelled fallback after its retry; selecting Open-Meteo requests only that provider. Attribution-image failures never discard a successful weather reading.
+- **Apple Weather** supplies Live Weather in both distributions. Aeolian retries once after a transient lookup failure and keeps the last fresh reading during recovery. Attribution-image failures never discard successful weather data.
 
 The distributed app uses native WeatherKit authorization for all Macs; users do not
 need personal keys or a developer account. Source builds need a matching WeatherKit
-profile/signing identity, or optional personal credentials in Keychain. Open-Meteo
-works without an API key. Aeolian uses the
-supported Apple weather service; it does not read the Weather app's private files.
+profile/signing identity or optional personal credentials in Keychain.
 See [weather setup](RELEASING.md#apple-weather).
 
 If Screenshot Access looks enabled in macOS but unavailable in Aeolian, use
@@ -344,5 +355,4 @@ Aeolian is developed by [grobb](https://grobb.dev/projects/Aeolian). It is sourc
 for noncommercial use under the [PolyForm Noncommercial 1.0.0 licence](LICENSE).
 Third-party notices are included in [NOTICE.md](NOTICE.md).
 
-Weather data: Apple Weather, with attribution in the app, and
-[Open-Meteo](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Live Weather data comes from Apple Weather, with attribution in the app.

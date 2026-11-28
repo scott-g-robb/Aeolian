@@ -12,6 +12,10 @@ final class SurfaceDrift {
     var size: Float
     var seed: Float
     var area: Float
+    var turn: Float
+    var alpha: Float
+    var surfaceID: CGWindowID
+    var canSettleInPlace: Bool
   }
   private typealias Floating = SHFloating
   var botanicalStyle:Float=1
@@ -23,6 +27,9 @@ final class SurfaceDrift {
   private(set) var sprites: [Sprite] = []
   var count: Int { floating.count }
   var positions: [SIMD2<Float>] { floating.map(\.position) }
+  func applyFireworkImpulse(_ blast: FireworkImpulse) {
+    for i in floating.indices {floating[i].velocity += blast.velocity(at:floating[i].position).x*0.3}
+  }
 
   @discardableResult
   func catchMaterial(
@@ -64,8 +71,12 @@ final class SurfaceDrift {
     }
     for i in floating.indices.reversed() where floating[i].status != 0 {
       let item=floating[i]
-      if item.status == 1 {released.append(Released(position:item.position+SIMD2(0,1),
-        velocity:item.releaseVelocity,size:item.size,seed:item.seed,area:item.area))}
+      if item.status != 2 {
+        released.append(Released(position: item.position, velocity: item.releaseVelocity,
+          size: item.size, seed: item.seed, area: item.area, turn: item.turn, alpha: item.alpha * 0.94,
+          surfaceID: item.surfaceID,
+          canSettleInPlace: item.status == 3 || !water.contains(where: { $0.id == item.surfaceID })))
+      }
       floating.remove(at:i)
     }
     rebuildSprites()

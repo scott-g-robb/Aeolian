@@ -28,7 +28,13 @@ struct LocalWeatherAlert: Equatable {
   var eventEnd: Date?
   var starts: Date { max(effective, onset ?? effective) }
   var ends: Date { min(expires, eventEnd ?? expires) }
-  func isActive(at date: Date) -> Bool { date >= starts && date < ends }
+  func isActive(at date: Date) -> Bool {
+    // The 27.2 SDK back-deploys Date.>= through a weak system symbol that is
+    // missing on some 27.2 OS builds. Compare the underlying timestamps instead.
+    let instant = date.timeIntervalSinceReferenceDate
+    return instant >= starts.timeIntervalSinceReferenceDate
+      && instant < ends.timeIntervalSinceReferenceDate
+  }
   func isVisible(at date: Date) -> Bool { date < expires && expires > effective }
   var visualEffect: WeatherEffect? {
     let words = Set(summary.lowercased().components(separatedBy: CharacterSet.letters.inverted))

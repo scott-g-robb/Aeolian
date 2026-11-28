@@ -28,6 +28,7 @@ final class FogBloom {
   private var preparedWallpaper: MTLTexture?
   private var preparedWindows: [SIMD4<Float>] = []
   private var preparedIDs: [UInt32] = []
+  private var preparedOpacities:[Float]=[]
   private var preparedRect = SIMD4<Float>.zero
   private var preparedCapture: Double?
   private(set) var fieldUpdates = 0
@@ -87,6 +88,7 @@ final class FogBloom {
   func prepare(desktop: MTLTexture, rect: SIMD4<Float>, size: SIMD2<Float>,
     windows: [SIMD4<Float>], command: MTLCommandBuffer, wallpaper: MTLTexture? = nil,
     windowIDs: [UInt32] = [], capturedAt: Double? = nil, now: Double = CACurrentMediaTime(),
+    opacities:[Float]=[],
     geometrySynchronized: Bool = false) {
     guard let scene, let field, let scratch else { return }
     // With no foreground emitters, the light field depends only on cached pixels
@@ -94,9 +96,11 @@ final class FogBloom {
     // still moves and composites at the display's native refresh rate.
     if !includesScene, capturedAt != nil, preparedDesktop === desktop,
       preparedWallpaper === wallpaper, preparedWindows == windows, preparedIDs == windowIDs,
+      preparedOpacities == opacities,
       preparedRect == rect, preparedCapture == capturedAt { return }
     preparedDesktop = desktop; preparedWallpaper = wallpaper; preparedWindows = windows
     preparedIDs = windowIDs; preparedRect = rect; preparedCapture = capturedAt
+    preparedOpacities=opacities
     fieldUpdates += 1
     var rect = rect
     var geometry = SIMD4(size.x, size.y, Float(min(128, windows.count)), wallpaper == nil ? 0 : 1)
@@ -128,7 +132,7 @@ final class FogBloom {
       // after capture has caught up to a stationary window, never from old pixels.
       let ready = geometrySynchronized || (capture >= edge.changed && (fresh || now-edge.changed >= 0.10))
       let update = ready && capture != edge.captured
-      parameters.append(SIMD4(Float(slot),update ? 1:0,fresh ? 1:0,0))
+      parameters.append(SIMD4(Float(slot),update ? 1:0,fresh ? 1:0,i<opacities.count ? opacities[i]:1))
       if update { edge.captured = capture; edge.source = frames[i] }
       let f = frames[i], old = edge.source
       exclusions.append(geometrySynchronized ? f : SIMD4(min(f.x,old.x),min(f.y,old.y),max(f.z,old.z),max(f.w,old.w)))
@@ -303,7 +307,7 @@ let fogBloomShaderSource = """
       int side=abs(edge.y)>abs(edge.z) ? (edge.y<0 ? 0:1):(edge.z<0 ? 2:3);
       float3 colour=cache[int(parameters[i].x)*4+side].rgb;
       float band=edge.x<0 ? 1-smoothstep(10.0,22.0,-edge.x):exp(-edge.x/11.0)*0.85;
-      emission+=colour*band;
+      emission+=colour*band*parameters[i].w;
       if(edge.x<=0){windowPixel=true;break;}
     }
     bool capturedWindow=false;

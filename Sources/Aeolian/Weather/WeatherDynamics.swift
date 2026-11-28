@@ -23,7 +23,7 @@ struct WeatherDynamics: Equatable {
           ?? (weather.weatherCode == 3
             ? 100 : weather.weatherCode == 2 ? 45 : weather.precipitation > 0 ? 75 : 0)) / 100
     precipitationRate = Float(weather.precipitationRate)
-    // A reported trace still has a few drops; no light/steady/heavy quantization.
+    // Measured precipitation scales continuously across drizzle and rain.
     precipitationStrength =
       weather.effect.hasWater || weather.effect == .snow || weather.effect == .hail
       ? min(3.8, 0.06 + pow(precipitationRate / 2.5, 0.72)) : 1

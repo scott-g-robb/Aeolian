@@ -9,6 +9,7 @@ let weatherShaderSource = """
   struct WeatherOut {
       float4 position [[position]]; float2 uv; float4 color;
       float seed; float kind [[flat]]; float2 world; float2 life; float style; float background [[flat]];float4 fluid;float4 neighbour;uint sampleIndex [[flat]];float2 flow [[flat]];
+      float fireworkShimmer [[flat]];
   };
   struct WaterOut { float4 position [[position]]; float2 world; };
   struct WaterRipple { float2 point; float age; float strength; };
@@ -85,9 +86,9 @@ let weatherShaderSource = """
       return shape;
   }
   vertex WeatherOut weatherVertex(uint id [[vertex_id]],uint instance [[instance_id]],
-      constant WeatherParticle *particles [[buffer(0)]],constant WeatherUniforms &u [[buffer(1)]]) {
+      constant WeatherParticle *particles [[buffer(0)]],constant WeatherUniforms &u [[buffer(1)]],constant float4 *covered [[buffer(2)]]) {
       WeatherParticle p=particles[instance]; float2 uv=float2(id&1,id>>1); float2 q=(uv-0.5)*p.rect.zw;
-      bool streak=p.motion.w<0.5 || (p.motion.w>4.5 && p.motion.w<6.5) || (p.motion.w>7.5 && p.motion.w<8.5) || (p.motion.w>10.5 && p.motion.w<11.5);
+      bool streak=p.motion.w<0.5 || (p.motion.w>4.5 && p.motion.w<6.5) || (p.motion.w>7.5 && p.motion.w<8.5) || (p.motion.w>10.5 && p.motion.w<11.5) || (p.motion.w==18.0 && p.life.z<0.5);
       if(p.motion.w==13.0) {float a=p.life.w; q=float2(cos(a)*q.x-sin(a)*q.y,sin(a)*q.x+cos(a)*q.y);}
       if(streak) {float2 axis=normalize(p.motion.xy+float2(0,-0.001));q=float2(-axis.y,axis.x)*q.x+axis*q.y;}
       float2 world=p.rect.xy+q;
@@ -102,10 +103,22 @@ let weatherShaderSource = """
       out.flow*=min(1.0,6.0/max(0.001,length(out.flow)));out.neighbour=p.color;
       out.position=float4(world/u.viewSize*2.0-1.0,0,1);out.uv=uv;out.world=world;
       float fade=smoothstep(0.0,0.5,p.life.x)*smoothstep(0.0,0.8,p.life.y-p.life.x);
+      if(p.motion.w==2.0 && p.life.w>=0.5)
+          fade=smoothstep(0.0,6.0,p.life.x)*smoothstep(0.0,9.0,p.life.y-p.life.x);
       if(p.motion.w<1.5 || p.motion.w==9.0)fade=1.0;
       if(p.motion.w==11.0)fade=pow(saturate(1.0-p.life.x/p.life.y),1.3);
       if(p.motion.w>4.5 && p.motion.w<6.5)fade=pow(saturate(1.0-p.life.x/max(p.life.y,0.01)),1.6);
+      if(p.motion.w>=16.0 && p.motion.w<=18.0) {
+          float t=saturate(p.life.x/max(p.life.y,0.01));
+          fade=p.motion.w==18.0 ? pow(1-t,1.25) : smoothstep(0.0,0.08,p.life.x)*smoothstep(0.0,0.8,p.life.y-p.life.x);
+          if(p.life.w>0.5)fade*=smoothstep(0.0,0.35,p.life.x);
+      }
       out.color=float4(p.color.rgb*mix(float3(1),u.light.rgb,0.18),p.color.a*fade*u.opacity);
+      out.fireworkShimmer=1.0;
+      if(p.motion.w>=16.0 && p.motion.w<=18.0) {
+          out.color.rgb=p.color.rgb;
+          if(p.life.w<=0.5)out.fireworkShimmer=0.92+0.08*sin(p.life.x*13+p.motion.z*73);
+      }
       if(p.motion.w==9.0) {
           float speed=length(p.motion.xy);
           out.uv=speed>1 ? p.motion.xy/speed : float2(1,0);
@@ -114,11 +127,23 @@ let weatherShaderSource = """
           out.neighbour=float4(blobWave(phase)*(0.7+0.5*fract(abs(p.motion.z)*11.13)),
             blobWave(phase*0.73+0.19)*(0.35+0.65*fract(abs(p.motion.z)*3.713)));
       }
+      // A whole quad inside a native window cannot contribute to the desktop.
+      // Keep a conservative rounded-corner margin; partially exposed glow and
+      // streaks keep their original full-resolution artwork.
+      float2 extent=float2(length(p.rect.zw)*0.5);
+      if(p.motion.w==9.0)extent=float2(max(1.65,p.rect.z*2.2))+abs(out.flow)*0.5;
+      for(uint i=0;i<uint(u.viewport.z);i++) {
+          if(all(p.rect.xy-extent>covered[i].xy+18.0) && all(p.rect.xy+extent<covered[i].zw-18.0)) {
+              out.position=float4(2,2,0,1);break;
+          }
+      }
       out.seed=p.motion.z;out.kind=p.motion.w;out.life=p.life.xy;out.style=p.life.w;out.background=p.life.z;return out;
   }
-  fragment float4 weatherFragment(WeatherOut in [[stage_in]],constant WeatherUniforms &u [[buffer(1)]], constant float4 *blockers [[buffer(3)]],constant float4 *smoke [[buffer(4)]],constant float4 *windows [[buffer(5)]],texture2d<float> scene [[texture(0)]],constant float4 *liquid [[buffer(6)]]) {
+  static float4 shadeWeather(WeatherOut in, constant WeatherUniforms &u, constant float4 *blockers,
+                             constant float4 *smoke, constant float4 *windows, texture2d<float> scene,
+                             constant float4 *liquid, float kind) {
       if(in.world.y>=u.screen.z)discard_fragment();
-      if(in.kind==13.0 || in.kind==15.0 || (in.kind==2.0 && in.background>0.5) || (in.kind==7.0 && in.style<0.5)) {
+      if(kind==13.0 || kind==15.0 || (kind==2.0 && in.background>0.5) || (kind==7.0 && in.style<0.5)) {
           for(int i=0;i<int(u.screen.w);i++) {
               float4 b=windows[i];float2 centre=(b.xy+b.zw)*0.5,halfSize=(b.zw-b.xy)*0.5;
               float corner=min(18.0,min(halfSize.x,halfSize.y));
@@ -127,7 +152,27 @@ let weatherShaderSource = """
           }
       }
       float2 p=in.uv*2.0-1.0;float radius=length(p);float alpha=in.color.a;float3 color=in.color.rgb;
-      if(in.kind==15.0) {
+      if(kind>=16.0 && kind<=18.0) {
+          if(alpha==0.0)discard_fragment();
+          float2 q=p*in.fluid.zw*0.5;
+          float segment=kind==18.0 && in.background<0.5 ? max(0.0,(in.fluid.w-in.fluid.z)*0.5) : 0.0;
+          float d2=q.x*q.x+pow(max(0.0,abs(q.y)-segment),2.0);
+          float width=max(1.0,in.fluid.z);
+          if(kind==18.0 && in.background>2.5) {
+              float haze=exp(-dot(p,p)*4.8)*(1-smoothstep(0.6,1.0,radius));
+              return float4(color*haze*alpha*0.6,haze*alpha*0.14);
+          }
+          // The outer part of the quad has exactly zero coverage. Skip three
+          // exponentials and a blend there without truncating any visible glow.
+          if(d2>=width*width*0.25)discard_fragment();
+          float core=exp(-d2*1.25),corona=exp(-d2/3.5),halo=exp(-d2/(width*width*0.055));
+          float edge=1-smoothstep(width*0.34,width*0.5,sqrt(d2));
+          float3 hot=mix(color,float3(1,0.97,0.86),0.86);
+          float3 light=(hot*core*1.8+color*(corona*0.55+halo*0.24))*alpha*edge*in.fireworkShimmer;
+          float coverage=saturate((core*0.9+corona*0.26+halo*0.14)*alpha*edge);
+          return float4(light,coverage);
+      }
+      if(kind==15.0) {
           // Continuous aerial scattering, kept entirely behind application windows.
           // Broad rolling density lowers contrast without a blur or screen capture.
           float4 flow=smokeAt(in.world,smoke,u);
@@ -139,21 +184,21 @@ let weatherShaderSource = """
           float3 tint=mix(float3(0.67,0.74,0.79),float3(0.91,0.94,0.96),0.45+broad*0.35+detail*0.20);
           return float4(tint*a,a);
       }
-      if(in.kind<0.5) {
+      if(kind<0.5) {
           float end=pow(saturate(1.0-abs(p.y)),0.35);float taper=0.4+0.6*in.uv.y;
           float edge=exp(-p.x*p.x*3.0)*end*taper;
           float core=exp(-p.x*p.x*32.0)*end*taper;
           return weatherInk(color,core*alpha,edge*alpha*0.45);
       }
-      if(in.kind<1.5) {
+      if(kind<1.5) {
           float hex=max(abs(p.y),abs(p.x)*0.866+abs(p.y)*0.5);
           float shape=1.0-smoothstep(0.67,1.0,hex);
           color*=0.66+0.34*saturate(0.5-p.x*0.4+p.y*0.4);
           color+=0.3*exp(-length(p-float2(-0.24,0.3))*8.0);
           return weatherInk(color,shape*alpha*0.88,shape*alpha*0.48);
       }
-      if(in.kind==2.0 || in.kind==7.0 || in.kind==12.0) {
-          bool bank=in.kind==7.0;bool cloud=in.kind==12.0;float shade=cloud?saturate(in.style):0.0;
+      if(kind==2.0 || kind==7.0 || kind==12.0) {
+          bool bank=kind==7.0;bool cloud=kind==12.0;float shade=cloud?saturate(in.style):0.0;
           bool fog=!cloud && in.style<0.5;
           if(bank) for(int i=0;i<int(u.details.z);i++){float4 b=blockers[i];if(in.world.x>=b.x && in.world.x<=b.z && in.world.y>=b.y && in.world.y<=b.w)discard_fragment();}
           float4 flow=smokeAt(in.world,smoke,u);
@@ -201,7 +246,7 @@ let weatherShaderSource = """
           // A soft underside keeps pale smoke readable on white without a hard outline.
           return float4(rgb,a);
       }
-      if(in.kind==13.0) {
+      if(kind==13.0) {
           float flap=0.25+0.75*abs(sin(u.time*(8.0+in.seed*3)+in.seed*39));
           float2 q=p;q.x/=flap;
           float upper=1.0-length((abs(q)-float2(0.42,0.22))*float2(2.0,2.5));
@@ -216,7 +261,7 @@ let weatherShaderSource = """
           float a=max(wings,body)*alpha;
           return float4(mix(color,float3(0.14,0.12,0.10),body)*a,a);
       }
-      if(in.kind==14.0) {
+      if(kind==14.0) {
           float facing=sign(in.background);float species=abs(in.background)-1;
           float2 q=p*float2(facing,1);
           bool perched=in.style>0.5;
@@ -266,9 +311,9 @@ let weatherShaderSource = """
           color=mix(color,float3(0.20,0.16,0.11),smoothstep(-aa,aa,max(beak,feet)));
           return weatherInk(color,a,a*0.25);
       }
-      if(in.kind==9.0 || in.kind==5.0) {
+      if(kind==9.0 || kind==5.0) {
           float shape;
-          if(in.kind==9.0) {
+          if(kind==9.0) {
               float h=max(1.1,in.fluid.z*1.8)*1.35;
               float2 d=in.world-in.fluid.xy;
               float flow2=dot(in.flow,in.flow);
@@ -277,7 +322,8 @@ let weatherShaderSource = """
               float density=sample.x;
               float2 gradient=sample.yz;
               for(uint k=0;k<8;k++) {
-                  float4 n=liquid[in.sampleIndex*8+k];if(n.w<0.5)continue;
+                  // Both contour builders emit real neighbours first.
+                  float4 n=liquid[in.sampleIndex*8+k];if(n.w<0.5)break;
                   float nh=max(1.1,n.z*3.6)*1.35;float2 delta=in.world-n.xy;
                   if(flow2>0.001)delta-=in.flow*clamp(dot(delta,in.flow)/flow2,-0.5,0.5);
                   float3 neighbour=liquidKernel(delta,nh,in.neighbour,in.uv,in.fluid.w);
@@ -303,18 +349,18 @@ let weatherShaderSource = """
           float a=shape*mix(alpha*(0.72+fresnel*0.24),0.98*alpha,froth);
           return float4(water*a,a);
       }
-      if(in.kind==11.0) {
+      if(kind==11.0) {
           float end=1-smoothstep(0.9,1.0,abs(p.y));
           float glow=exp(-p.x*p.x*3.0)*0.42;float core=exp(-p.x*p.x*70.0);
           return float4((color*glow+float3(0.95,0.97,1)*core)*alpha*end,saturate((glow+core)*alpha*end));
       }
-      if(in.kind<3.5) {
+      if(kind<3.5) {
           float r2=dot(p,p);float sparkle=0.55+0.45*pow(0.5+0.5*sin(u.time*1.5+in.seed*49),2.0);
           float halo=exp(-r2*5.0);float core=exp(-r2*36.0);
           float cross=exp(-abs(p.x)*55.0-abs(p.y)*8.0)+exp(-abs(p.y)*55.0-abs(p.x)*8.0);
           return weatherInk(mix(color,float3(1,0.98,0.8),core),alpha*(core*0.9+halo*0.2+cross*0.15)*sparkle,halo*alpha*0.35);
       }
-      if(in.kind<4.5) {
+      if(kind<4.5) {
           float r2=dot(p,p);float pulse=0.68+0.32*sin(u.time*(1.1+in.seed*0.5)+in.seed*57.0);
           float cycle=u.time*(0.10+in.seed*0.07)+in.seed*37.0;float beat=fract(cycle);
           float dim=smoothstep(0.70,0.75,beat)*(1-smoothstep(0.83,0.90,beat));
@@ -325,7 +371,7 @@ let weatherShaderSource = """
           color=mix(color,float3(1,1,0.84),core);
           return weatherInk(color,alpha*(halo+core+wing*0.12)*pulse,alpha*exp(-r2*21.0)*0.6);
       }
-      if(in.kind<6.5) {
+      if(kind<6.5) {
           float curl=sin(p.y*3.0+in.seed*31.0+in.life.x*2.0)*0.13;
           float line=exp(-pow(p.x-curl,2.0)*16.0)*pow(saturate(1.0-abs(p.y)),0.3);
           return weatherInk(color,line*alpha*0.58,line*alpha*0.25);
@@ -334,6 +380,13 @@ let weatherShaderSource = """
       float shaft=exp(-p.x*p.x*5.5)*smoothstep(0.0,0.13,in.uv.y)*(1.0-smoothstep(0.7,1.0,in.uv.y));
       float striation=0.8+0.2*sin(p.x*17.0+in.seed*41.0+u.time*0.06);
       return weatherInk(color,shaft*alpha*striation,shaft*alpha*0.38);
+  }
+
+  fragment float4 weatherFragment(WeatherOut in [[stage_in]],constant WeatherUniforms &u [[buffer(1)]], constant float4 *blockers [[buffer(3)]],constant float4 *smoke [[buffer(4)]],constant float4 *windows [[buffer(5)]],texture2d<float> scene [[texture(0)]],constant float4 *liquid [[buffer(6)]]) {
+      return shadeWeather(in,u,blockers,smoke,windows,scene,liquid,in.kind);
+  }
+  fragment float4 canopyFragment(WeatherOut in [[stage_in]],constant WeatherUniforms &u [[buffer(1)]], constant float4 *blockers [[buffer(3)]],constant float4 *smoke [[buffer(4)]],constant float4 *windows [[buffer(5)]],texture2d<float> scene [[texture(0)]],constant float4 *liquid [[buffer(6)]]) {
+      return shadeWeather(in,u,blockers,smoke,windows,scene,liquid,12.0);
   }
   vertex WaterOut waterVertex(uint id [[vertex_id]],constant WeatherUniforms &u [[buffer(1)]]) {
       float2 uv=float2(id&1,id>>1);WaterOut out;out.world=u.surface.xy+uv*u.surface.zw;

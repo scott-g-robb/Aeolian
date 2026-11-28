@@ -4,13 +4,26 @@
 #include <stdint.h>
 #include <simd/simd.h>
 
+typedef struct SHRainMixer SHRainMixer;
+SHRainMixer *sh_rain_create(void);
+void sh_rain_destroy(SHRainMixer *mixer);
+void sh_rain_texture(SHRainMixer *mixer,const float *left,const float *right,uint32_t frames);
+void sh_rain_soft_texture(SHRainMixer *mixer,const float *left,const float *right,uint32_t frames);
+void sh_rain_control(SHRainMixer *mixer,float ambient,uint32_t enabled);
+void sh_rain_mix(SHRainMixer *mixer,float softness,float duckDepth);
+uint32_t sh_rain_enqueue(SHRainMixer *mixer,const float *left,const float *right,uint32_t frames,float rate,float gain,float pan);
+void sh_rain_render(SHRainMixer *mixer,float *left,float *right,uint32_t frames);
+void sh_rain_reset(SHRainMixer *mixer);
+uint32_t sh_rain_active(SHRainMixer *mixer);
+uint32_t sh_rain_voice_count(SHRainMixer *mixer);
+
 typedef struct { simd_float4 rect, motion, color, life; } SHParticle;
 typedef struct {
     float dt, time, width, height, wind, cursor_x, cursor_y, cursor_vx, cursor_vy, motion_scale, previous_x, previous_y;
     uint32_t effect, surface_count, blocker_count;
 } SHStep;
 typedef struct { float x, y, width, height; uint32_t blocker_start, blocker_count; } SHSurface;
-typedef struct { float x, y, amount, impulse; uint32_t surface_index, kind; float vx, vy; } SHImpact;
+typedef struct { float x, y, amount, impulse; uint32_t surface_index, kind; float vx, vy, size; } SHImpact;
 typedef struct { size_t count, impact_count; } SHStepResult;
 SHStepResult sh_step_particles(SHParticle *particles, size_t count, size_t capacity,
     const SHStep *step, const SHSurface *surfaces, const simd_float4 *blockers,
@@ -28,6 +41,7 @@ typedef struct { float left, right, left_momentum, right_momentum; } SHWaterOutf
 SHWaterOutflow sh_transport_water(float *depths, float *velocities, float *mass_scratch,
     float *momentum_scratch, size_t count, float spacing, float dt, float retention_depth);
 void sh_couple_liquid(SHParticle *particles, size_t count, float dt, float cursor_x, float cursor_y, float cursor_vx, float cursor_vy);
+void sh_couple_liquid_visible(SHParticle *particles, size_t count, float dt, float cursor_x, float cursor_y, float cursor_vx, float cursor_vy, const simd_float4 *windows, size_t window_count);
 size_t sh_coalesce_liquid(SHParticle *particles, size_t count);
 void sh_liquid_field(const SHParticle *particles, size_t count, simd_float4 *output, simd_float4 *scratch);
 void sh_build_wind(simd_float4 *cells, size_t columns, size_t rows, float spacing,
@@ -83,7 +97,7 @@ typedef struct {
     float cursorX, cursorY, previousX, previousY, velocityX, velocityY, splashScale;
     float foam, foamCenter, foamRadius;
 } SHWaterCursor;
-typedef struct { size_t count; uint32_t touched; float foam, foamCenter, foamRadius; } SHWaterCursorResult;
+typedef struct { size_t count; uint32_t touched; float foam, foamCenter, foamRadius, contactDepth; } SHWaterCursorResult;
 SHWaterCursorResult sh_collide_water(float *depths, float *horizontal, float *speeds,
     simd_float2 *impulses, size_t count, const simd_float4 *blockers, size_t blocker_count,
     const SHWaterCursor *cursor, SHWaterRelease *releases, size_t capacity);

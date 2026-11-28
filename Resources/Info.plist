@@ -21,9 +21,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.15.0</string>
+	<string>0.15.1</string>
 	<key>CFBundleVersion</key>
-	<string>80</string>
+	<string>94</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.weather</string>
 	<key>LSMinimumSystemVersion</key>
@@ -35,10 +35,23 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Scott Graeme Robb.</string>
 	<key>NSLocationUsageDescription</key>
-	<string>Live Weather uses your approximate location for local conditions from Apple Weather, or Open-Meteo when Apple Weather is unavailable. The menu shows the active source.</string>
+	<string>Live Weather uses your approximate location for local conditions from Apple Weather and local celebration timing. Location is optional; manual atmospheres work without it.</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>Aeolian takes occasional reduced-resolution screenshots for water reflections and fog glow. Images stay in memory on this Mac and are never saved or uploaded. Aeolian does not record video or audio.</string>
+	<string>Aeolian takes occasional screenshots for water reflections, fog glow, heat refraction and Dock accumulation. Images stay in memory on this Mac and are never saved or uploaded. Aeolian does not record video or audio.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>zh-Hans</string>
+		<string>hi</string>
+		<string>es</string>
+		<string>ar</string>
+		<string>fr</string>
+		<string>bn</string>
+		<string>pt</string>
+		<string>id</string>
+		<string>ur</string>
+	</array>
 </dict>
 </plist>

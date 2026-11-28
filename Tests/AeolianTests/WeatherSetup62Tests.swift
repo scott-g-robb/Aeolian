@@ -66,7 +66,12 @@ final class WeatherSetup62Tests:XCTestCase {
   }
   @MainActor private func settle(_ duration:Double){RunLoop.main.run(until:Date().addingTimeInterval(duration))}
   @MainActor private func page() throws -> SetupPageView {
-    try XCTUnwrap(NSApp.windows.first{$0.isVisible && $0.contentView is SetupPageView}?.contentView as? SetupPageView)
+    let deadline = ProcessInfo.processInfo.systemUptime + 2
+    while ProcessInfo.processInfo.systemUptime < deadline {
+      if let page = NSApp.windows.first(where: { $0.isVisible && $0.contentView is SetupPageView })?.contentView as? SetupPageView { return page }
+      RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    }
+    return try XCTUnwrap(NSApp.windows.first{$0.isVisible && $0.contentView is SetupPageView}?.contentView as? SetupPageView)
   }
   @MainActor private func showSetup(_ app:AppDelegate,menu:NSMenu) throws {
     let settings=try XCTUnwrap(menu.items.first{$0.title=="Settings"}?.submenu)

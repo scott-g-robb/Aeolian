@@ -24,12 +24,15 @@ extension WeatherScene {
       layers.append(WeatherMenuLayer(effect: effect, title: title ?? effect.title))
     }
     let fogTitle = fogIsVisibilityDriven && fog < 0.3 ? "Haze" : fog > 0 ? "Fog" : "Mist"
-    add(primary, title: primary == .clouds ? "Clouds" : primary == .mist ? fogTitle : nil)
+    if primary != .sunlight || hasVisibleSunbeams {
+      add(primary, title: primary == .clouds ? "Clouds" : primary == .mist ? fogTitle : nil)
+    }
     if (dynamics?.cloudCover ?? manualCloudCover ?? clouds) > 0 { add(.clouds, title: "Clouds") }
     if sunlight > 0.05 { add(.sunlight) }
     if fog > 0 { add(.mist, title: fogTitle) }
     if let stacked { add(stacked) }
     if let wildlife { add(wildlife) }
+    if celebration != nil || fireworks { add(.fireworks) }
     return layers
   }
 }

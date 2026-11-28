@@ -126,10 +126,7 @@ final class WeatherMenuCard: NSView {
       temperature.stringValue = "—"
       condition.stringValue = status
       icon.image = NSImage(systemSymbolName: "location", accessibilityDescription: nil)
-      metrics.stringValue =
-        status.hasPrefix("Apple Weather")
-        ? "Choose Automatic or Open-Meteo to keep following the weather."
-        : "Effects follow your location while Live Weather is on."
+      metrics.stringValue = L("Effects follow your location while Live Weather is on.")
       layers.stringValue =
         live
         ? "Waiting for local weather · No temporary scene"

@@ -55,6 +55,7 @@ private typealias Grain = SHSnowGrain
 private struct LyingLeaf {
   let layer:SnowLayer
   var state:SHRestingLeaf
+  var landingOffset: Float = 0
   subscript<T>(dynamicMember key:WritableKeyPath<SHRestingLeaf,T>)->T {
     get {state[keyPath:key]}
     set {state[keyPath:key]=newValue}
@@ -148,6 +149,20 @@ final class SnowSimulation {
   let surfaceDrift = SurfaceDrift()
   var waterSurfaces: [WaterSurface] = []
   var airflow: WindField?
+  func applyFireworkImpulse(_ blast: FireworkImpulse) {
+    guard !retiring else { return }
+    for i in flakes.indices {flakes[i].velocity += blast.velocity(at:flakes[i].position)}
+    for i in grains.indices {grains[i].velocity += blast.velocity(at:grains[i].position)}
+    for i in motes.indices {motes[i].velocity += blast.velocity(at:motes[i].position)}
+    var lifted=0
+    for i in lying.indices.reversed() where lifted < 24 {
+      let leaf=lying[i]
+      let impulse=blast.velocity(at:SIMD2(leaf.layer.heapX+leaf.x,leaf.layer.base.y+leaf.rest))
+      if simd_length(impulse)>40 {fly(i,velocity:impulse,blown:true);lifted += 1}
+    }
+    surfaceDrift.applyFireworkImpulse(blast)
+    stirred()
+  }
   var weatherWind: Float = 0
   var weatherStrength: Float = 1 {
     didSet { if abs(oldValue - weatherStrength) > 0.001 { updateTarget() } }
@@ -228,6 +243,7 @@ final class SnowSimulation {
   private let maxLying = 1500
   /// The top of a heap is the lying leaves themselves: the pile shader draws the mass under them only this far down.
   private let leafCover: Float = 2.5
+  private let ledgeLeafDepth: Float = 4
   private var lying: [LyingLeaf] = []
 
   private let ground: SnowLayer
@@ -343,14 +359,23 @@ final class SnowSimulation {
       dt: dt, water: waterSurfaces, wind: weatherWind, cursor: cursor,
       cursorVelocity: cursorVelocity, retiring: retiring, clearing: gust != nil,
       cursorFrom: cursorFrom)
-    for item in released where grains.count < maxGrains {
-      if botanicalStyle == 3 && item.seed > 2 && touchesDandelion(item.position, size: item.size) {
-        popDandelion(at: item.position, velocity: item.velocity, size: item.size, area: item.area)
+    for item in released {
+      if autumn && accumulates && item.canSettleInPlace,
+        let surface = item.surfaceID == 0 ? ground : ledges[item.surfaceID],
+        let column = surface.index(at: item.position.x), surface.visible[column] {
+        lay(size: item.size, seed: item.seed, area: 0, at: item.position.x, on: surface,
+          turn: item.turn, flip: 0.16, drift: 0, fromWater: (item.position.y, item.alpha))
+        continue
+      }
+      guard grains.count < maxGrains else { continue }
+      let flightPosition = item.position + SIMD2(0, 1)
+      if botanicalStyle == 3 && item.seed > 2 && touchesDandelion(flightPosition, size: item.size) {
+        popDandelion(at: flightPosition, velocity: item.velocity, size: item.size, area: item.area)
         continue
       }
       grains.append(
         Grain(
-          position: item.position, velocity: item.velocity, area: item.area,
+          position: flightPosition, velocity: item.velocity, area: item.area,
           size: item.size, seed: item.seed))
     }
     advanceFlakes(dt: dt)
@@ -419,7 +444,7 @@ final class SnowSimulation {
         // The heap's mass shows `leafCover` below its surface: the leaf lies on what shows, or on the bare window.
         let sink = min(leafCover, max(0, rest - layer.bed[i]))
         buffer[count] = Sprite(
-          position: SIMD2(x, layer.base.y + rest + leaf.size * 0.2 - sink),
+          position: SIMD2(x, layer.base.y + rest + leaf.size * 0.2 - sink + leaf.landingOffset * (1 - ease)),
           size: leaf.size,
           alpha: leaf.fade,
           soft: 0,
@@ -558,7 +583,18 @@ final class SnowSimulation {
       let ledge: SnowLayer
       if let existing = ledges[surface.id] {
         ledge = existing
-        if sliding && columns == ledge.count {
+        if surface.isDock {
+          // Magnification and Stage Manager resize the shelf's presentation.
+          // Keep deposits at their world x positions and never infer a jolt.
+          if ledge.origin != SIMD2(left,top) || ledge.count != columns {
+            let oldX=ledge.heapX, oldLeft=ledge.origin.x, old=ledge.heights
+            var rebased=[Float](repeating:0,count:columns)
+            let shift=Int(((oldLeft-left)/columnWidth).rounded())
+            for i in old.indices where i+shift >= 0 && i+shift < columns {rebased[i+shift]=old[i]}
+            restore(ledge,left:left,top:top,columns:columns)
+            ledge.replace(heights:rebased);ledge.drift=oldX-left
+          }
+        } else if sliding && columns == ledge.count {
           pan(ledge, left: left, top: top, interval: interval)
         } else {
           move(ledge, left: left, right: right, top: top, columns: columns, interval: interval)
@@ -1116,10 +1152,17 @@ final class SnowSimulation {
 
   // MARK: - Cursor
 
+  private(set) var cursorEnabled=true
+  func setCursorEnabled(_ enabled:Bool) {
+    guard cursorEnabled != enabled else {return};cursorEnabled=enabled
+    cursor=nil;cursorFrom=nil;cursorVelocity = .zero
+    for layer in heldLayers {layer.releaseSupport()};heldLayers.removeAll(keepingCapacity:true)
+  }
   private func trackCursor(_ point: SIMD2<Float>, dt: Float) {
     for layer in heldLayers { layer.releaseSupport() }
     heldLayers.removeAll(keepingCapacity: true)
 
+    guard cursorEnabled else {return}
     let center = point + cursorOffset
     guard let previous = cursor else {
       cursor = center
@@ -1833,12 +1876,13 @@ final class SnowSimulation {
   /// bulk to the heap under it so the next one lands on top.
   private func lay(
     size: Float, seed: Float, area: Float, at x: Float, on layer: SnowLayer, turn: Float,
-    flip: Float, drift: Float
+    flip: Float, drift: Float, fromWater: (y: Float, alpha: Float)? = nil
   ) {
     let slide = max(-8, min(8, drift * 0.06))
     let spot = x + slide
     let i = layer.clampedIndex(at: spot)
-    let rest = layer.surface(i) - layer.base.y
+    let limit = layer.opensAtEdges ? ledgeLeafDepth : Float.greatestFiniteMagnitude
+    let rest = layer.bed[i] + min(layer.heights[i], limit)
     let steps = max(1, Int(size / 5))
     for step in 0..<steps where area > 0 {
       let along = (Float(step) + 0.5) / Float(steps) - 0.5
@@ -1855,22 +1899,28 @@ final class SnowSimulation {
     let toward = wrapped(flat - turn)
     let around: Float = abs(toward) <= .pi / 2 ? 0 : .pi
     let target = flat + around
-    lying.append(
-      LyingLeaf(
-        layer: layer,
-        x: spot - layer.heapX,
-        rest: rest,
-        top: layer.surface(i) - layer.base.y,
-        size: size,
-        seed: seed,
-        tilt: tilt,
-        around: around,
-        fromTurn: target - wrapped(target - turn),
-        fromFlip: flip,
-        slide: slide,
-        settling: 0.45 + abs(slide) / 90,
-        life: botanicalStyle == 5 ? random.range(14, 28) : random.range(90, 180)
-      ))
+    var leaf = LyingLeaf(
+      layer: layer,
+      x: spot - layer.heapX,
+      rest: rest,
+      top: layer.bed[i] + min(layer.heights[i], limit),
+      size: size,
+      seed: seed,
+      tilt: tilt,
+      around: around,
+      fromTurn: target - wrapped(target - turn),
+      fromFlip: flip,
+      slide: slide,
+      settling: 0.45 + abs(slide) / 90,
+      life: botanicalStyle == 5 ? random.range(14, 28) : random.range(90, 180)
+    )
+    if let fromWater {
+      // Carry over the visible pose while the leaf eases down to the dry bed.
+      let sink = min(leafCover, max(0, rest - layer.bed[i]))
+      leaf.landingOffset = fromWater.y - (layer.base.y + rest + size * 0.2 - sink)
+      leaf.fade = fromWater.alpha
+    }
+    lying.append(leaf)
     if lying.count > maxLying { lying.removeFirst() }
     heightsChanged = true
   }
@@ -1992,6 +2042,9 @@ final class SnowSimulation {
       if layer.relax(
         repose: layer.agitation > shaking ? steepest * 0.35 : steepest, rounding: rounding)
       {
+        heightsChanged = true
+      }
+      if autumn && layer.opensAtEdges && layer.compactLeafMat(to: ledgeLeafDepth) {
         heightsChanged = true
       }
       if layer.spill.left > 1.5 {

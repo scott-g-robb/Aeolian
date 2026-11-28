@@ -28,7 +28,8 @@ final class AppStoreMediaTests: XCTestCase {
     let model=AeolianMenuModel(menu:try XCTUnwrap(item.menu),library:library)
     let root=URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     model.appArtwork=NSImage(contentsOf:root.appendingPathComponent("Resources/AppIcon.icon/Assets/Weather.png"))
-    model.storeUpdates=true;model.updateItem?.title="App Store Updates…"
+    model.storeUpdates=true;model.updateItem?.title="Check for Updates…"
+    model.updateStatus="Up-To-Date";model.lastUpdateCheck=Date()
     model.place="Edinburgh";model.reading=WeatherSnapshot(time:Date().timeIntervalSince1970,weatherCode:51,temperature:12,windSpeed:14,windDirection:270,precipitation:0.2,isDay:1)
     model.reading?.cloudCover=68;model.reading?.apparentTemperature=11
     model.reading?.highTemperature=15;model.reading?.lowTemperature=7

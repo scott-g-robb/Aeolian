@@ -1,0 +1,120 @@
+{
+  "dropletCuts": [
+    [
+      0.48,
+      0.88
+    ],
+    [
+      0.95,
+      1.4
+    ],
+    [
+      1.68,
+      2.12
+    ],
+    [
+      2.4,
+      2.98
+    ],
+    [
+      3.18,
+      3.76
+    ],
+    [
+      4.33,
+      4.88
+    ],
+    [
+      5.3,
+      5.86
+    ],
+    [
+      6.12,
+      6.72
+    ],
+    [
+      6.91,
+      7.5
+    ],
+    [
+      7.95,
+      8.56
+    ],
+    [
+      9.04,
+      9.65
+    ]
+  ],
+  "transientAlignment": {
+    "Drop01": {
+      "removedLeadSeconds": 0.021519274376417232,
+      "peakSeconds": 0.002993197278911565
+    },
+    "Drop02": {
+      "removedLeadSeconds": 0.07229024943310658,
+      "peakSeconds": 0.002993197278911565
+    },
+    "Drop03": {
+      "removedLeadSeconds": 0.019365079365079366,
+      "peakSeconds": 0.002993197278911565
+    },
+    "Drop04": {
+      "removedLeadSeconds": 0.07412698412698412,
+      "peakSeconds": 0.002993197278911565
+    },
+    "Drop05": {
+      "removedLeadSeconds": 0.025736961451247164,
+      "peakSeconds": 0.002993197278911565
+    },
+    "Drop06": {
+      "removedLeadSeconds": 0.022970521541950114,
+      "peakSeconds": 0.002993197278911565
+    },
+    "Drop07": {
+      "removedLeadSeconds": 0.07929705215419501,
+      "peakSeconds": 0.002993197278911565
+    },
+    "Drop08": {
+      "removedLeadSeconds": 0.02058956916099773,
+      "peakSeconds": 0.002993197278911565
+    },
+    "Drop09": {
+      "removedLeadSeconds": 0.08011337868480725,
+      "peakSeconds": 0.002993197278911565
+    },
+    "Drop10": {
+      "removedLeadSeconds": 0.032086167800453515,
+      "peakSeconds": 0.002993197278911565
+    },
+    "Drop11": {
+      "removedLeadSeconds": 0.02473922902494331,
+      "peakSeconds": 0.002993197278911565
+    },
+    "FireworkCluster": {
+      "removedLeadSeconds": 0.5776643990929705,
+      "peakSeconds": 0.002993197278911565
+    },
+    "SingleFireworkBoom": {
+      "removedLeadSeconds": 0.03351473922902495,
+      "peakSeconds": 0.002993197278911565
+    },
+    "ThunderClap": {
+      "removedLeadSeconds": 0.6168480725623583,
+      "peakSeconds": 0.002993197278911565
+    },
+    "SmallThunderClap": {
+      "removedLeadSeconds": 1.0889569160997732,
+      "peakSeconds": 0.002993197278911565
+    }
+  },
+  "sourceHashes": {
+    "FireworkFlight2.mp3": "606133391f3b9190e766f911c91fe3d051bd93db478e0badb1aa0dec56565eb8",
+    "WaterDroplets.mp3": "5bc22792efbcb27da3f97b089a67dd416ede272867c548ff1e4d811d4707f764",
+    "FireworkCluster.mp3": "57d39221922b383d0462c1bcdc479a0c09d8a46ad5868cd2d0e774bcc7719d4f",
+    "FireworkFlight.mp3": "8699b16ce8d13d676ac7304a137a14c020358d81298589d5afe2caab9770e1aa",
+    "ThunderClap.mp3": "51b7b8fe3d2550bd8c1459213c720870e0fa90faf0850f41465d13037b7bfde5",
+    "SingleFireworkBoom.mp3": "98b659c299d2971fd81026240c721b9211ce335e2d6577379bbd880f63b08802",
+    "Thunder.mp3": "05cf50a39c34e0451de3dbfc1c36c10408233da00250e5982823138e1e1326c0",
+    "SmallThunderClap.mp3": "3f97c7caddf6df5f5ff4dc65a8f5d354ce84b5b57496163795a98e39bb78fb1d"
+  }
+}

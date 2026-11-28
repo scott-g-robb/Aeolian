@@ -96,6 +96,7 @@ final class Polish60Tests: XCTestCase {
     XCTAssertLessThan(WeatherRenderer.entranceOpacity(age:0.05,atmospheric:false),0.02)
   }
 
+  #if !APP_STORE
   func testManualDiskImageInstallerWaitsForEveryOldProcessAndRelaunchesManually() async throws {
     let directory=FileManager.default.temporaryDirectory.appendingPathComponent("Aeolian-manual-\(UUID())")
     let source=directory.appendingPathComponent("Source.app"),destination=directory.appendingPathComponent("Current.app")
@@ -132,6 +133,8 @@ final class Polish60Tests: XCTestCase {
     XCTAssertEqual(try String(contentsOf:receipt),"manual","A downloaded DMG must not acquire the automatic-update bypass flag")
     XCTAssertFalse(FileManager.default.fileExists(atPath:marker.path))
   }
+
+  #endif
 
   func testFlocksVaryTheirLandingCountAndKeepPerchesSpaced() {
     let window=WindowSurface(id:1,frame:CGRect(x:200,y:100,width:650,height:250),

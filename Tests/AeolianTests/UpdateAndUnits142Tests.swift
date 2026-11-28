@@ -1,3 +1,4 @@
+#if !APP_STORE
 import AppKit
 import XCTest
 @testable import Aeolian
@@ -124,3 +125,5 @@ final class UpdateAndUnits142Tests: XCTestCase {
     XCTAssertNil(badge.hitTest(CGPoint(x: 2, y: 2)), "The notification must not steal menu clicks")
   }
 }
+
+#endif

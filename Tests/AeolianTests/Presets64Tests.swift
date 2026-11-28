@@ -66,7 +66,7 @@ final class Presets64Tests: XCTestCase {
   }
   @MainActor func testApplyingPresetRestoresLayersIntensityWindAndDisablesLive() throws {
     _=NSApplication.shared
-    let keys=["weatherEffect","seasonalDrift","wildlifeEffect","snowfall","manualWindSpeed","manualCloudCoverage", "manualTemperature","liveWeather","autumn","atmosphereDraftName","selectedAtmosphereID","atmosphereNameSequence"]
+    let keys=["weatherEffect","seasonalDrift","wildlifeEffect","snowfall","manualWindSpeed","manualCloudCoverage", "manualTemperature","manualFireworks","liveWeather","autumn","atmosphereDraftName","selectedAtmosphereID","atmosphereNameSequence"]
     let defaults=UserDefaults.standard,old=keys.map{defaults.object(forKey:$0)}
     defer{for (key,value) in zip(keys,old){if let value{defaults.set(value,forKey:key)}else{defaults.removeObject(forKey:key)}}}
     let app=AppDelegate(),item=app.makeStatusItem()

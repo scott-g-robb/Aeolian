@@ -41,6 +41,7 @@ pub struct Result {
     pub foam: f32,
     pub foam_x: f32,
     pub foam_radius: f32,
+    pub contact_depth: f32,
 }
 pub(crate) fn push(out: &mut [Release], n: &mut usize, release: Release) {
     if release.amount <= 0.0 || out.is_empty() {
@@ -127,6 +128,7 @@ pub unsafe extern "C" fn sh_collide_water(
                 continue;
             }
             result.touched = 1;
+            result.contact_depth = result.contact_depth.max(h[i]);
             let cap = bottom.max(centre[1] + half - c.oy);
             let above = (h[i] - cap).max(0.0);
             if above > 0.001 {

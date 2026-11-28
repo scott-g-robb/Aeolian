@@ -11,6 +11,7 @@ let package = Package(
       name: "Aeolian",
       dependencies: ["CWeatherCore"],
       path: "Sources/Aeolian",
+      resources: [.copy("Strings")],
       linkerSettings: [
         .unsafeFlags([
           "-L", Context.packageDirectory + "/.build/weather-core", "-laeolian_weather_core",

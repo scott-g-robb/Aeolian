@@ -34,10 +34,11 @@ final class NativeFrameClock: NSObject, CAMetalDisplayLinkDelegate {
   }
   init?(view: MTKView, renderer: Renderer) {
     guard let layer = view.layer as? CAMetalLayer else { return nil }
+    view.isPaused = true
+    renderer.displayLinkedView = view
     self.view = view; self.renderer = renderer
     link = CAMetalDisplayLink(metalLayer: layer)
     super.init()
-    view.isPaused = true
     link.delegate = self
     link.preferredFrameLatency = 1
     updateRate()

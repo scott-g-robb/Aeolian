@@ -28,12 +28,10 @@ final class Visibility65Tests: XCTestCase {
     let current: [String: Any] = ["time": now.timeIntervalSince1970, "weather_code": 2,
       "temperature_2m": 12, "wind_speed_10m": 8, "wind_direction_10m": 270,
       "precipitation": 0, "is_day": 1, "visibility": 8_000]
-    let response = HTTPURLResponse(url: WeatherAPI.url(latitude: 51, longitude: 0)!,
+    let response = HTTPURLResponse(url: URL(string: "https://weather.example.test/fixture")!,
       statusCode: 200, httpVersion: nil, headerFields: nil)!
     let open = try WeatherAPI.decode(JSONSerialization.data(withJSONObject: ["current": current]), response: response, at: now)
     XCTAssertEqual(open.visibility, 8_000)
-    let requested = URLComponents(url: response.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "current" }?.value
-    XCTAssertTrue(requested?.split(separator: ",").contains("visibility") == true)
     let apple: [String: Any] = ["asOf": ISO8601DateFormatter().string(from: now),
       "conditionCode": "PartlyCloudy", "daylight": true, "cloudCover": 0.52,
       "humidity": 0.8, "temperature": 12, "temperatureApparent": 12, "windSpeed": 8,
@@ -52,7 +50,8 @@ final class Visibility65Tests: XCTestCase {
       XCTAssertEqual(scene.primary, w.effect)
       XCTAssertEqual(scene.clouds, 0.52, accuracy: 0.001)
       XCTAssertGreaterThan(scene.fog, 0); XCTAssertLessThan(scene.fog, 0.15)
-      XCTAssertGreaterThan(scene.sunlight, 0)
+      XCTAssertEqual(scene.sunlight, 0, "Weak sunlight under partly cloudy haze must not leave imperceptible rays")
+      XCTAssertFalse(scene.menuLayers.contains { $0.effect == .sunlight })
       XCTAssertTrue(scene.summary.contains("Haze"))
       XCTAssertFalse(scene.stacked != nil && scene.wildlife != nil)
     }

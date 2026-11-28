@@ -1,3 +1,4 @@
+#if !APP_STORE
 import AppKit
 import XCTest
 @testable import Aeolian
@@ -237,3 +238,5 @@ final class Update57Tests:XCTestCase {
     }
   }
 }
+
+#endif

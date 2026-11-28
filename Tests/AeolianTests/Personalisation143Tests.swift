@@ -5,7 +5,7 @@ import XCTest
 
 final class Personalisation143Tests:XCTestCase {
   private func preserve()->()->Void {
-    let keys=["interfaceAppearance","interfaceAccent","weatherUnits","temperatureUnits","windUnits","rainfallUnits","visibilityUnits","menuBarStyle"]
+    let keys=["interfaceAppearance","interfaceAccent","customAccentRGB","weatherUnits","temperatureUnits","windUnits","rainfallUnits","visibilityUnits","menuBarStyle","birthdayMonth","birthdayDay","audioMuted"]
     let store=UserDefaults.standard,values=keys.map{UserDefaults.standard.object(forKey:$0)}
     return {for(key,value) in zip(keys,values){if let value {store.set(value,forKey:key)}else{store.removeObject(forKey:key)}}}
   }
@@ -27,7 +27,7 @@ final class Personalisation143Tests:XCTestCase {
     _=NSApplication.shared;Preferences.weatherUnits = .metric
     UserDefaults.standard.removeObject(forKey:"interfaceAccent")
     XCTAssertEqual(Preferences.interfaceAccent,.blue)
-    XCTAssertEqual(InterfaceAccent.allCases.map(\.rawValue),["blue","teal","green","orange","pink","purple"])
+    XCTAssertEqual(InterfaceAccent.allCases.map(\.rawValue),["blue","teal","green","orange","pink","purple","custom"])
     let view=QuickCustomisationView(frame:CGRect(x:0,y:0,width:440,height:380))
     func controls(_ root:NSView)->[NSView] {root.subviews.flatMap{[$0]+controls($0)}}
     func choose(_ tag:Int,_ index:Int) throws {
@@ -43,6 +43,16 @@ final class Personalisation143Tests:XCTestCase {
     purple.performClick(nil);XCTAssertEqual(Preferences.interfaceAccent,.purple)
     try choose(1,1)
     XCTAssertEqual(Preferences.displayUnits,WeatherDisplayUnits(preset:.imperial))
+    Preferences.fireworkBirthday=nil
+    let fresh=QuickCustomisationView(frame:.zero)
+    let month=try XCTUnwrap(controls(fresh).compactMap{$0 as? NSPopUpButton}.first{$0.tag==7})
+    let day=try XCTUnwrap(controls(fresh).compactMap{$0 as? NSPopUpButton}.first{$0.tag==8})
+    XCTAssertFalse(day.isEnabled)
+    month.selectItem(at:2);NSApp.sendAction(try XCTUnwrap(month.action),to:month.target,from:month)
+    day.selectItem(at:28);NSApp.sendAction(try XCTUnwrap(day.action),to:day.target,from:day)
+    XCTAssertEqual(Preferences.fireworkBirthday,FireworkBirthday(month:2,day:29))
+    month.selectItem(at:0);NSApp.sendAction(try XCTUnwrap(month.action),to:month.target,from:month)
+    XCTAssertNil(Preferences.fireworkBirthday);XCTAssertFalse(day.isEnabled)
   }
   @MainActor func testSettingsCategoriesAssignEveryControlOnce() throws {
     _=NSApplication.shared

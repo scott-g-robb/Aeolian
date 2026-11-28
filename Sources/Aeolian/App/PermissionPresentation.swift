@@ -21,7 +21,7 @@ struct PermissionPresentation {
         ? "Stopped in macOS · Select a reflection source to resume."
         : active
           ? "Taking a screenshot · Images stay on this Mac; no video or audio."
-          : "Cached screenshots · New images only for visible water, fog bloom or heat refraction."
+          : "Cached screenshots · New images only for visible reflections, fog glow, heat refraction or Dock accumulation."
     return Self(status: active ? "Granted · In use" : "Granted", detail: detail, granted: true)
   }
 

@@ -139,7 +139,7 @@ final class WindowReflectionTests: XCTestCase {
     await cache.captureTask?.value
     cache.update(
       windows: [.init(id: 1, frame: CGRect(x: 0, y: 0, width: 80, height: 40), alpha: 1)],
-      size: size, wallpaper: nil, now: now + 0.2)
+      size: size, wallpaper: nil, now: now + cache.minimumEventInterval + 0.01)
     await cache.captureTask?.value
     XCTAssertEqual(captures, 2)
     cache.update(

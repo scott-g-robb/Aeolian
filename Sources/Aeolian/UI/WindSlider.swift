@@ -12,7 +12,7 @@ final class WindSlider: NSView {
     autoresizingMask = .width
     slider.minValue=0;slider.maxValue=100;slider.isContinuous=true
     slider.target=self;slider.action = #selector(slide)
-    slider.setAccessibilityLabel("Wind speed")
+    slider.setAccessibilityLabel(L("Wind speed"))
     caption.font = .systemFont(ofSize:NSFont.smallSystemFontSize)
     caption.textColor = .secondaryLabelColor;caption.alignment = .center
     for view in [slider,caption] {view.translatesAutoresizingMaskIntoConstraints=false;addSubview(view)}

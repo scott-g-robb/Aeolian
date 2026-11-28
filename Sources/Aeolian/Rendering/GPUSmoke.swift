@@ -35,8 +35,9 @@ final class GPUSmoke {
       }
       advect = try make("smokeAdvect")
       divergence = try make("smokeDivergence")
-      jacobi = try make("smokeJacobi")
+      jacobi = try make("smokeJacobiPair")
       project = try make("smokeProject")
+      guard jacobi.maxTotalThreadsPerThreadgroup >= 256 else { throw RendererError.unavailable }
     }
   }
   let source: SmokeSimulation
@@ -108,10 +109,14 @@ final class GPUSmoke {
       encoder.dispatchThreads(grid, threadsPerThreadgroup: group)
       encoder.memoryBarrier(scope: .buffers)
       encoder.setComputePipelineState(pipelines.jacobi)
-      for pass in UInt32(0)..<8 {
+      // Each tile advances two Jacobi iterations using its local halo. The
+      // projection still uses all eight iterations at each display update.
+      let tile = MTLSize(width: 16, height: 16, depth: 1)
+      let tiles = MTLSize(width: (grid.width + 11) / 12, height: (grid.height + 11) / 12, depth: 1)
+      for pass in UInt32(0)..<4 {
         var iteration = pass
         encoder.setBytes(&iteration, length: 4, index: 5)
-        encoder.dispatchThreads(grid, threadsPerThreadgroup: group)
+        encoder.dispatchThreadgroups(tiles, threadsPerThreadgroup: tile)
         encoder.memoryBarrier(scope: .buffers)
       }
       encoder.setComputePipelineState(pipelines.project)

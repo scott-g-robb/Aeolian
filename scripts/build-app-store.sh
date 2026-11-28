@@ -37,7 +37,7 @@ options={'method':'app-store-connect','destination':'upload','signingStyle':'man
     'teamID':p['TeamIdentifier'][0],'signingCertificate':'Apple Distribution',
     'installerSigningCertificate':'3rd Party Mac Developer Installer: SCOTT GRAEME ROBB (8QDD68TVRK)',
     'provisioningProfiles':{'dev.grobb.Atmos':p['Name']},
-    'uploadSymbols':False,'manageAppVersionAndBuildNumber':False}
+    'uploadSymbols':True,'manageAppVersionAndBuildNumber':False}
 Path('build/appstore/ExportOptions.plist').write_bytes(plistlib.dumps(options))
 print('Validated App Store distribution profile and WeatherKit authorization.')
 PY
@@ -52,6 +52,19 @@ xcodebuild -quiet -project Aeolian.xcodeproj -scheme Aeolian -configuration AppS
     CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO 'OTHER_CODE_SIGN_FLAGS=--timestamp' \
     PROVISIONING_PROFILE_SPECIFIER="$profile_name" SKIP_INSTALL=NO archive
 app="$archive/Products/Applications/Aeolian.app"
+python3 scripts/verify-runtime-compatibility.py "$app"
+python3 - "$archive" <<'PY'
+import subprocess, sys
+from pathlib import Path
+archive = Path(sys.argv[1])
+binary = archive/'Products/Applications/Aeolian.app/Contents/MacOS/Aeolian'
+symbols = archive/'dSYMs/Aeolian.app.dSYM/Contents/Resources/DWARF/Aeolian'
+assert symbols.is_file(), 'The Store archive must retain its dSYM'
+def uuids(path):
+    return {line.split()[1] for line in subprocess.check_output(['xcrun', 'dwarfdump', '--uuid', str(path)], text=True).splitlines()}
+assert uuids(binary) == uuids(symbols), 'Both architecture UUIDs must match the archived dSYM'
+print('Verified matching arm64 and x86_64 crash symbols.')
+PY
 python3 - "$app" <<'PY'
 import plistlib, subprocess, sys
 from pathlib import Path
@@ -66,9 +79,12 @@ assert set(subprocess.check_output(['lipo','-archs',str(binary)]).decode().split
 attributes=subprocess.check_output(['/usr/bin/xattr','-lr',str(app)])
 assert b'com.apple.quarantine:' not in attributes, 'A bundled resource still has a quarantine attribute'
 data=binary.read_bytes()
-for forbidden in (b'SLSCopyManagedDisplaySpaces', b'SLSRegisterConnectionNotifyProc', b'SLSGetDockRect', b'SLSSetWindowWorkspace', b'SecTranslocateCreateOriginalPathForURL', b'api.github.com/repos/scott-g-robb/Aeolian/releases'):
-    assert forbidden not in data, 'Store build contains a direct-release-only API'
+for forbidden in (b'SLSCopyManagedDisplaySpaces', b'SLSRegisterConnectionNotifyProc', b'SLSGetDockRect', b'SLSSetWindowWorkspace', b'SecTranslocateCreateOriginalPathForURL', b'api.github.com/repos/scott-g-robb/Aeolian/releases', b'api.open-meteo.com'):
+    assert forbidden not in data, 'Store build contains an excluded API: '+forbidden.decode()
 assert (app/'Contents/Resources/PrivacyInfo.xcprivacy').is_file()
+assert (app/'Contents/Resources/AppleWeatherMark.png').is_file(), 'Bundle the required Apple Weather attribution mark'
+info=plistlib.loads((app/'Contents/Info.plist').read_bytes())
+assert 'Open-Meteo' not in info['NSLocationUsageDescription'], 'Store purpose string must describe Apple-only weather'
 print('Audited sandbox, both architectures, WeatherKit, privacy manifest and excluded direct-release APIs.')
 PY
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")

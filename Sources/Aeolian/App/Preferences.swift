@@ -65,23 +65,13 @@ enum Preferences {
 
   static func registerDefaults(in store: UserDefaults = .standard) {
     let defaults = store
+    if defaults.string(forKey:"weatherEffect") == WeatherEffect.fireworks.rawValue {
+      defaults.set(true,forKey:"manualFireworks");defaults.set(WeatherEffect.none.rawValue,forKey:"weatherEffect")
+    }
     let existing = [
       "weatherEffect", "liveWeather", welcomedKey, snowfallKey, autumnKey, "atmosLayeredScenes1",
     ]
     .contains { defaults.object(forKey: $0) != nil }
-    if !defaults.bool(forKey: "atmosMigratedPreferences3") {
-      let domain = Bundle.main.bundleIdentifier ?? "dev.grobb.Atmos"
-      var stored = defaults.persistentDomain(forName: domain) ?? [:]
-      // Preserve preferences from earlier Atmos builds and the original snow app.
-      for legacy in ["com.mbezruchko.Atmos", "com.mbezruchko.Snowhush"] {
-        guard let old = defaults.persistentDomain(forName: legacy) else { continue }
-        for (key, value) in old where stored[key] == nil {
-          defaults.set(value, forKey: key)
-          stored[key] = value
-        }
-      }
-      defaults.set(true, forKey: "atmosMigratedPreferences3")
-    }
     if !defaults.bool(forKey: "atmosLayeredScenes1") {
       let legacy =
         defaults.string(forKey: "weatherEffect").flatMap(WeatherEffect.init(rawValue:))
@@ -111,12 +101,28 @@ enum Preferences {
       autumnKey: false,
       "weatherEffect": (existing ? WeatherEffect.snow : .none).rawValue,
       "liveWeather": false,
+      "celebrationFireworks": true,
     ])
   }
 
   static var snowfall: Snowfall {
     get { Snowfall(rawValue: defaults.integer(forKey: snowfallKey)) ?? .steady }
     set { defaults.set(newValue.rawValue, forKey: snowfallKey) }
+  }
+  static var celebrationFireworks: Bool {
+    get { defaults.object(forKey: "celebrationFireworks") == nil || defaults.bool(forKey: "celebrationFireworks") }
+    set { defaults.set(newValue, forKey: "celebrationFireworks") }
+  }
+  /// Optional month/day only. No birth year, identity, account access or sync.
+  static var fireworkBirthday: FireworkBirthday? {
+    get { FireworkBirthday(month: defaults.integer(forKey: "birthdayMonth"), day: defaults.integer(forKey: "birthdayDay")) }
+    set {
+      if let newValue {
+        defaults.set(newValue.month, forKey: "birthdayMonth"); defaults.set(newValue.day, forKey: "birthdayDay")
+      } else {
+        defaults.removeObject(forKey: "birthdayMonth"); defaults.removeObject(forKey: "birthdayDay")
+      }
+    }
   }
 
   static var manualWindSpeed: Double {
@@ -221,6 +227,20 @@ enum Preferences {
 
 enum WeatherSource: String, CaseIterable {
   case automatic, apple, openMeteo
+  static var availableCases: [Self] {
+    #if APP_STORE
+    [.apple]
+    #else
+    allCases
+    #endif
+  }
+  static var allowsOpenMeteo: Bool {
+    #if APP_STORE
+    false
+    #else
+    true
+    #endif
+  }
   var title: String {
     switch self {
     case .automatic: "Automatic · Apple First"
@@ -232,8 +252,12 @@ enum WeatherSource: String, CaseIterable {
 extension Preferences {
   static var weatherSource: WeatherSource {
     get {
+      #if APP_STORE
+      return .apple
+      #else
       UserDefaults.standard.string(forKey: "weatherSource").flatMap(WeatherSource.init(rawValue:))
         ?? .automatic
+      #endif
     }
     set { UserDefaults.standard.set(newValue.rawValue, forKey: "weatherSource") }
   }
@@ -265,7 +289,9 @@ extension Preferences {
   }
   static var manualScene: WeatherScene {
     get {
-      var scene = WeatherScene(primary: effect, stacked: seasonalDrift, wildlife: wildlifeEffect)
+      var scene = WeatherScene(primary: effect == .fireworks ? .none : effect, stacked: seasonalDrift, wildlife: wildlifeEffect)
+      scene.fireworks = effect == .fireworks || defaults.bool(forKey: "manualFireworks")
+      scene.fireworkMode = defaults.string(forKey:"manualFireworkMode").flatMap(FireworkMode.init(rawValue:)) ?? .random
       let cover = defaults.object(forKey: "manualCloudCoverage") == nil ? effect.defaultCloudCoverage : manualCloudCoverage
       scene.manualCloudCover = Float(cover / 100); scene.clouds = Float(cover / 100)
       scene.manualTemperature = Float(manualTemperature)
@@ -275,6 +301,8 @@ extension Preferences {
       effect = newValue.primary
       seasonalDrift = newValue.stacked
       wildlifeEffect = newValue.wildlife
+      defaults.set(newValue.fireworks || newValue.primary == .fireworks, forKey: "manualFireworks")
+      defaults.set(newValue.fireworkMode.rawValue,forKey:"manualFireworkMode")
       manualTemperature = Double(newValue.manualTemperature)
       manualCloudCoverage = newValue.manualCloudCover.map { (Double($0) * 100).rounded() } ?? newValue.primary.defaultCloudCoverage
     }

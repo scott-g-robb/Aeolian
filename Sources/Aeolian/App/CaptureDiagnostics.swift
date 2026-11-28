@@ -7,13 +7,17 @@ import Metal
 enum CaptureDiagnostics {
   /// Explicit desktop test of the shipping display link, geometry and fog path.
   /// No preferences, location or updater state are changed by this diagnostic.
-  @MainActor static func visibleFog(storm: Bool = false) async {
+  @MainActor static func visibleFog(storm: Bool = false, immersive:Bool = false) async {
     guard let screen = NSScreen.main, let device = MTLCreateSystemDefaultDevice(),
       let overlay = ScreenSnow(screen: screen, device: device, snowOnWindows: { true }) else { return }
     var scene = WeatherScene(primary: storm ? .lightning : .mist,
       stacked: storm ? .leaves : nil, wildlife: storm ? .birds : nil)
     scene.fog = storm ? 0 : 0.72; scene.manualCloudCover = storm ? 1 : 0.58; scene.clouds = storm ? 1 : 0.58
+    if immersive {scene.fireworks=true;scene.fireworkMode = .patterns;scene.manualTemperature = -1;overlay.overFullScreen=true}
     overlay.setScene(scene); overlay.setFogBloom(true); overlay.setActive(true, asleep:false)
+    let sounds=ProcessInfo.processInfo.environment["AEOLIAN_PROFILE_SOUNDS"].map{URL(fileURLWithPath:$0,isDirectory:true)}
+    let audio=EffectAudio(directory:sounds ?? Bundle.main.resourceURL?.appendingPathComponent("Sounds"))
+    if immersive {audio.setScene(scene,intensity:.heavy);audio.setActive(true);overlay.soundEvent={audio.receive($0)};overlay.setWind(48,automatic:false)}
     if storm {
       overlay.setIntensity(.heavy); overlay.setAccumulation(true)
       overlay.setEvaporation(true); overlay.setReflections(true)
@@ -22,10 +26,12 @@ enum CaptureDiagnostics {
     try? await Task.sleep(nanoseconds: storm ? 8_000_000_000 : 3_000_000_000)
     let start = CACurrentMediaTime(), cpu = cpuTime(), initial = overlay.frameCounts
     let timings = overlay.profileTimings
+    let initialAudio=audio.profilingEvents
+    let initialGPU=overlay.profileGPUTime
     let duration = min(60, max(12, Double(ProcessInfo.processInfo.environment["ATMOS_PROFILE_SECONDS"] ?? "20") ?? 20))
     try? await Task.sleep(nanoseconds: UInt64(duration * 1e9))
     let elapsed = CACurrentMediaTime() - start, counts = overlay.frameCounts
-    emit(["duration_seconds":elapsed, "process_cpu_percent":(cpuTime()-cpu)/elapsed*100,
+    emit(["app_gpu_busy_percent":(overlay.profileGPUTime-initialGPU)/elapsed*100, "audio_commands":audio.profilingEvents-initialAudio,"duration_seconds":elapsed, "process_cpu_percent":(cpuTime()-cpu)/elapsed*100,
       "delivered_frames":counts.delivered-initial.delivered,"presented_frames":counts.presented-initial.presented,
       "frames_per_second":Double(counts.presented-initial.presented)/elapsed,
       "geometry_queries":counts.geometryQueries-initial.geometryQueries,
@@ -35,9 +41,9 @@ enum CaptureDiagnostics {
       "weather_particles":overlay.profileTimings.particles,
       "maximum_water_depth_points":overlay.profileWaterDepth,
       "native_refresh_hz":screen.maximumFramesPerSecond,"reflection_status":overlay.reflectionStatus,
-      "scene":storm ? "heavy lightning + autumn leaves + birds; water reflections" : "fog 0.72; cloud cover 58%; native desktop geometry and screenshot bloom",
+      "scene":immersive ? "heavy lightning + leaves + birds + fireworks patterns + freezing + wind 48; audio and water reflections" : storm ? "heavy lightning + autumn leaves + birds; water reflections" : "fog 0.72; cloud cover 58%; native desktop geometry and screenshot bloom",
       "scope":"production visible overlays, simulation, rendering and capture; WindowServer CPU excluded"])
-    overlay.close()
+    audio.stop();overlay.close()
   }
   @MainActor static func run() async {
     var result: [String: Any] = ["os": ProcessInfo.processInfo.operatingSystemVersionString]

@@ -2,13 +2,14 @@ import AppKit
 import SwiftUI
 
 enum AeolianSettingsSection: String, CaseIterable {
-  case desktop = "Weather & Desktop", privacy = "Privacy & Permissions", app = "App & Updates"
+  case desktop = "Weather & Desktop", audio = "Sound & Audio", privacy = "Privacy & Permissions", app = "App & Updates"
   var symbol: String {
-    switch self {case .desktop:return "desktopcomputer";case .privacy:return "hand.raised";case .app:return "app.badge"}
+    switch self {case .desktop:return "desktopcomputer";case .audio:return "speaker.wave.2";case .privacy:return "hand.raised";case .app:return "app.badge"}
   }
   var detail: String {
     switch self {
     case .desktop:return "Surfaces, reflections and window behaviour"
+    case .audio:return "Mute, volume and recording audio"
     case .privacy:return "Screenshot access, location and visibility"
     case .app:return "Login, updates and setup"
     }
@@ -17,8 +18,8 @@ enum AeolianSettingsSection: String, CaseIterable {
     let title=item.title
     if ["Units","Menu Bar Style","Personalise Aeolian…"].contains(title) || item.isSeparatorItem {return false}
     let privacy=["Permissions & Activity","Include in Screenshots"].contains(title)
-    let app=["Open at Login","Automatic Updates","Show Setup…"].contains(title) || title.hasPrefix("Explore ")
-    switch self {case .privacy:return privacy;case .app:return app;case .desktop:return !privacy && !app}
+    let app=["Open at Login","Automatic Updates","Show Setup…","Read Privacy Policy ↗"].contains(title)
+    switch self {case .privacy:return privacy;case .app:return app;case .desktop:return !privacy && !app;case .audio:return false}
   }
 }
 
@@ -62,6 +63,8 @@ final class AeolianMenuModel: ObservableObject {
   var windChanged: (Double) -> Void = { _ in }
   var cloudCoverageChanged: (Double) -> Void = { _ in }
   var temperatureChanged: (Double) -> Void = { _ in }
+  var fireworksChanged: (Bool) -> Void = { _ in }
+  var fireworkModeChanged:(FireworkMode)->Void = {_ in}
   var beginNewPreset: () -> Void = {}
   let library: AtmosphereLibrary
   var selectPreset: (AtmospherePreset) -> Void = { _ in }
@@ -73,6 +76,9 @@ final class AeolianMenuModel: ObservableObject {
     library.save(.current(name: name, id: library.selectedID)); navigation.page = ""; revision += 1
   }
   func renameDraft(_ name: String) { library.name = name; revision += 1 }
+  func setAudioMuted(_ value:Bool) {Preferences.audioMuted=value;revision += 1}
+  func setAudioVolume(_ value:Double) {Preferences.audioVolume=value;revision += 1}
+  func setLanguage(_ value: String) { AppLanguage.selection = value; revision += 1 }
   func newPreset() { library.newDraft(); beginNewPreset(); revision += 1 }
   func createPresetForEditing() { newPreset(); navigation.category = 0; navigation.page = "manual" }
   func switchPreset(_ preset: AtmospherePreset) { selectPreset(preset); navigation.expandedPreset = nil; navigation.page = "" }
@@ -248,6 +254,8 @@ struct AeolianMenuView: View {
       footer.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 10)
     }
     .background(MenuSurface(pointerX: pointerX))
+    .environment(\.locale, AppLanguage.current.locale)
+    .environment(\.layoutDirection, AppLanguage.current.rightToLeft ? .rightToLeft : .leftToRight)
     .preferredColorScheme(Preferences.interfaceAppearance.scheme)
     .accentColor(Color(AeolianAppearance.accent)).tint(Color(AeolianAppearance.accent))
     .onExitCommand { if page.isEmpty { model.close() } else { back() } }
@@ -257,26 +265,33 @@ struct AeolianMenuView: View {
     .animation(reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.5, dampingFraction: 0.92), value: model.reading != nil)
     .animation(animation, value: model.activeLayers)
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: model.reading)
+    .onReceive(NotificationCenter.default.publisher(for: .aeolianLanguageChanged)) { _ in
+      AeolianAppearance.shared.apply()
+    }
   }
   private var header: some View {
     HStack(spacing: 11) {
       if !page.isEmpty {
-        Button(action: back) { Image(systemName: "chevron.left").frame(width: 23, height: 30) }
-          .buttonStyle(MenuPressStyle()).help("Back")
-          .accessibilityLabel("Back")
+        Button(action: back) { Image(systemName: AppLanguage.current.rightToLeft ? "chevron.right" : "chevron.left").frame(width: 23, height: 30) }
+          .buttonStyle(MenuPressStyle()).help(L("Back"))
+          .accessibilityLabel(L("Back"))
       } else if let image = model.appArtwork {
         Image(nsImage: image).resizable().frame(width: 29, height: 29)
       } else { Image(systemName: "cloud.sun.fill").font(.system(size: 28)).symbolRenderingMode(.palette).foregroundStyle(.orange, .blue) }
       VStack(alignment: .leading, spacing: 3) {
-        Text(page.isEmpty ? "Aeolian" : page == "manual" ? "Make it yours" : page == "presets" ? "Your atmospheres" : page == "weather" ? "Local weather" : nestedTitles.last ?? settingsSection?.rawValue ?? "Settings")
+        Text(L(page.isEmpty ? "Aeolian" : page == "manual" ? "Make it yours" : page == "presets" ? "Your atmospheres" : page == "weather" ? "Local weather" : nestedTitles.last ?? settingsSection?.rawValue ?? "Settings"))
           .font(.system(size: 16, weight: .semibold, design: .rounded))
-        Text(page.isEmpty ? "A little atmosphere on your desktop." : page == "manual" ? "Three layers. Your own little world." : page == "weather" ? model.provider : "Just the way you like it.")
+        Text(L(page.isEmpty ? "A little atmosphere on your desktop." : page == "manual" ? "Your own little world." : page == "weather" ? model.provider : "Just the way you like it."))
           .font(.system(size: 9.5)).foregroundStyle(.secondary).lineLimit(1)
       }
       Spacer(minLength: 0)
+      Button {model.setAudioMuted(!Preferences.audioMuted)} label: {
+        Image(systemName:Preferences.audioMuted ? "speaker.slash.fill":"speaker.wave.2.fill").font(.system(size:14)).frame(width:30,height:30)
+      }.buttonStyle(MenuPressStyle()).accessibilityLabel(L(Preferences.audioMuted ? "Unmute Audio":"Mute Audio"))
+        .help(L(Preferences.audioMuted ? "Unmute Audio":"Mute Audio"))
       if page.isEmpty {
         Button { navigate("settings") } label: { Image(systemName: "gearshape").font(.system(size: 15)).frame(width: 30, height: 30) }
-          .buttonStyle(MenuPressStyle()).accessibilityLabel("Settings").help("Settings")
+          .buttonStyle(MenuPressStyle()).accessibilityLabel(L("Settings")).help(L("Settings"))
       }
     }
   }
@@ -302,14 +317,15 @@ struct AeolianMenuView: View {
         hero.overlay(alignment: .topTrailing) {
           if model.refreshingWeather, model.reading != nil {
             ProgressView().controlSize(.mini).frame(width: 12, height: 12).padding(11)
-              .accessibilityLabel("Updating location and weather")
+              .accessibilityLabel(L("Updating location and weather"))
           } else {
             Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary).padding(11)
           }
         }
-      }.buttonStyle(MenuPressStyle()).help(live ? "Local weather, details and source" : "Switch saved atmospheres")
+      }.buttonStyle(MenuPressStyle()).help(L(live ? "Local weather, details and source" : "Switch saved atmospheres"))
       if model.reading != nil, live {
         if !model.overviewAlerts.isEmpty { weatherWarnings.transition(.opacity.combined(with: .offset(y: 4))) }
+        if let celebration = model.activeScene?.celebration { celebrationNotice(celebration) }
         activeEffects.transition(.opacity.combined(with: .offset(y: 6)))
         attribution.transition(.opacity)
       }
@@ -328,17 +344,17 @@ struct AeolianMenuView: View {
           Text(Preferences.displayUnits.temperature(reading.temperature)).font(.system(size: 36, weight: .ultraLight, design: .rounded))
             .contentTransition(.numericText())
             .lineLimit(1).minimumScaleFactor(0.8)
-          Text(reading.condition.localizedCapitalized).font(.system(size: 11)).foregroundStyle(.secondary).contentTransition(.opacity)
+          Text(L(reading.condition)).font(.system(size: 11)).foregroundStyle(.secondary).contentTransition(.opacity)
         } else {
-          Text(live ? "Finding your sky…" : model.library.name)
+          Text(live ? L("Finding your sky…") : model.library.name)
             .font(.system(size: 19, weight: .light, design: .rounded))
-          Text(live ? model.status : scene.summary)
+          Text(live ? L(model.status) : scene.summary)
             .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(3)
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
       if live && model.reading == nil {
         ProgressView().progressViewStyle(.circular).controlSize(.regular)
-          .frame(width: 69, height: 69).accessibilityLabel("Loading local weather")
+          .frame(width: 69, height: 69).accessibilityLabel(L("Loading local weather"))
       } else {
       Group {
         if live, model.reading != nil, effect == .none || effect == .sunlight {
@@ -363,7 +379,7 @@ struct AeolianMenuView: View {
   }
   private func temperatureStat(_ title: String, value: Double?) -> some View {
     VStack(spacing: 3) {
-      Text(title).font(.system(size: 9)).foregroundStyle(.secondary)
+      Text(L(title)).font(.system(size: 9)).foregroundStyle(.secondary)
       Text(value.map(Preferences.displayUnits.temperature) ?? "—")
         .font(.system(size: 13, weight: .medium, design: .rounded))
         .contentTransition(.numericText()).monospacedDigit()
@@ -377,8 +393,8 @@ struct AeolianMenuView: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 3) {
               Text(alert.summary).font(.system(size: 10.5, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-              Text(alert.source + (alert.isActive(at: Date()) ? " · In effect" : " · Upcoming"))
-                .font(.system(size: 8.5)).foregroundStyle(.secondary).lineLimit(1)
+              Text(alert.source + L(alert.isActive(at: Date()) ? " · In effect" : " · Upcoming"))
+                .font(.system(size: 8.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             Image(systemName: "arrow.up.right").font(.system(size: 8)).foregroundStyle(.secondary)
@@ -388,23 +404,23 @@ struct AeolianMenuView: View {
       }
       if model.overviewAlerts.count > 2 {
         Button { navigate("weather") } label: {
-          Text("\(model.overviewAlerts.count - 2) more weather warnings").font(.system(size: 10, weight: .medium))
+          Text(L("%@ more weather warnings", String(model.overviewAlerts.count - 2))).font(.system(size: 10, weight: .medium))
         }.buttonStyle(.plain).foregroundStyle(.orange)
       }
-    }.accessibilityElement(children: .contain).accessibilityLabel("Weather warnings")
+    }.accessibilityElement(children: .contain).accessibilityLabel(L("Weather warnings"))
   }
   private var activeEffects: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("On your desktop").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
+      Text(L("On your desktop")).font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
       if model.activeLayers.isEmpty {
-        Label("A quiet sky", systemImage: "moon.stars").font(.system(size: 11)).foregroundStyle(.secondary)
+        Label(L("A quiet sky"), systemImage: "moon.stars").font(.system(size: 11)).foregroundStyle(.secondary)
       } else {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 2), spacing: 6) {
           ForEach(model.activeLayers) { layer in
             HStack(spacing: 7) {
               EffectIcon(effect: layer.effect, size: 13).font(.system(size: 13)).foregroundStyle(tint(layer.effect))
                 .frame(width: 16, height: 16).accessibilityHidden(true)
-              Text(layer.title).font(.system(size: 10.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.85)
+              Text(L(layer.title)).font(.system(size: 10.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.85)
               Spacer(minLength: 0)
             }.padding(.horizontal, 10).padding(.vertical, 8)
               .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 11))
@@ -413,18 +429,18 @@ struct AeolianMenuView: View {
         }
       }
     }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3)
-      .accessibilityElement(children: .contain).accessibilityLabel("On your desktop")
+      .accessibilityElement(children: .contain).accessibilityLabel(L("On your desktop"))
   }
   private func metric(_ measurement: WeatherMenuMeasurement) -> some View {
     VStack(alignment: .leading, spacing: 5) {
-      Label(measurement.title, systemImage: measurement.symbol)
+      Label(L(measurement.title), systemImage: measurement.symbol)
         .font(.system(size: 10)).foregroundStyle(.secondary)
       Text(measurement.value).font(.system(size: 16, weight: .medium, design: .rounded))
         .lineLimit(1).minimumScaleFactor(0.85)
       if let detail = measurement.detail {
-        Text(detail).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
+        Text(L(detail)).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
       } else if measurement.value == "—" {
-        Text("Not reported").font(.system(size: 9)).foregroundStyle(.secondary)
+        Text(L("Not reported")).font(.system(size: 9)).foregroundStyle(.secondary)
       }
     }.frame(maxWidth: .infinity, alignment: .leading).padding(9)
       .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 15))
@@ -432,7 +448,7 @@ struct AeolianMenuView: View {
   }
   private func mode(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
     Button(action: action) {
-      Label(title, systemImage: symbol).font(.system(size: 11, weight: .medium)).frame(maxWidth: .infinity).padding(.vertical, 10)
+      Label(L(title), systemImage: symbol).font(.system(size: 11, weight: .medium)).frame(maxWidth: .infinity).padding(.vertical, 10)
         .background(selected ? Color.accentColor.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 11))
         .foregroundStyle(selected ? Color.accentColor : Color.secondary)
     }.buttonStyle(MenuPressStyle()).accessibilityAddTraits(selected ? .isSelected : [])
@@ -441,21 +457,21 @@ struct AeolianMenuView: View {
     VStack(spacing: 17) {
       VStack(spacing: 8) {
         HStack {
-          TextField("Atmosphere name", text: $draftName)
+          TextField(L("Atmosphere name"), text: $draftName)
             .textFieldStyle(.plain).font(.system(size: 17, weight: .medium, design: .rounded))
-            .accessibilityLabel("Atmosphere name")
+            .accessibilityLabel(L("Atmosphere name"))
             .onChange(of: draftName) { _, name in model.renameDraft(name) }
             .onSubmit { saveCurrentPreset() }
         }
         if !model.library.presets.isEmpty {
         Button { navigate("") } label: {
-          HStack { Label("Saved atmospheres", systemImage: "square.stack"); Spacer(); Text("\(model.library.presets.count)"); Image(systemName: "chevron.right") }
+          HStack { Label(L("Saved atmospheres"), systemImage: "square.stack"); Spacer(); Text("\(model.library.presets.count)"); Image(systemName: "chevron.right") }
             .font(.system(size: 10.5)).foregroundStyle(.secondary).padding(.vertical, 5)
         }.buttonStyle(MenuPressStyle())
         }
       }.onAppear { draftName = model.library.name }
       if live {
-        Label("Choose a layer to switch to manual", systemImage: "hand.tap")
+        Label(L("Choose a layer to switch to manual"), systemImage: "hand.tap")
           .font(.system(size: 10.5)).foregroundStyle(.secondary)
       }
       HStack(spacing: 4) {
@@ -463,11 +479,11 @@ struct AeolianMenuView: View {
           Button { category = index } label: {
             VStack(spacing: 5) {
               Image(systemName: ["cloud.sun", "leaf", "bird", "slider.horizontal.3"][index]).font(.system(size: 14))
-              Text(categories[index]).font(.system(size: 9.5, weight: .medium)).lineLimit(1)
+              Text(L(categories[index])).font(.system(size: 9.5, weight: .medium)).lineLimit(1)
             }.frame(maxWidth: .infinity).padding(.vertical, 9)
               .background(category == index ? Color.accentColor.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 11))
               .foregroundStyle(category == index ? Color.accentColor : Color.secondary)
-          }.buttonStyle(MenuPressStyle()).accessibilityLabel(categories[index])
+          }.buttonStyle(MenuPressStyle()).accessibilityLabel(L(categories[index]))
         }
       }.padding(3).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14))
       if category != 3 {
@@ -478,7 +494,7 @@ struct AeolianMenuView: View {
               VStack(spacing: 9) {
                 EffectIcon(effect: effect).font(.system(size: 27, weight: .light)).symbolRenderingMode(.palette)
                   .foregroundStyle(tint(effect), tint(effect).opacity(0.55)).frame(height: 35)
-                Text(effect.title).font(.system(size: 9.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                Text(L(effect.title)).font(.system(size: 9.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
               }.frame(maxWidth: .infinity).padding(.vertical, 12)
                 .background(item.state == .on ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 15))
                 .overlay(alignment: .topTrailing) {
@@ -493,22 +509,29 @@ struct AeolianMenuView: View {
       }
       if category == 3 && !live {
         VStack(spacing: 12) {
-          HStack { Text("Intensity"); Spacer(); Text(Preferences.snowfall.title).foregroundStyle(.secondary) }.font(.system(size: 11))
-          Slider(value: Binding(get: { Double(Preferences.snowfall.rawValue) }, set: { model.intensityChanged(Snowfall(rawValue: Int($0.rounded())) ?? .steady) }), in: 0...Double(Snowfall.allCases.count - 1), step: 1).accessibilityLabel("Intensity")
-          HStack { Text("Wind"); Spacer(); Text(Preferences.displayUnits.wind(Preferences.manualWindSpeed)).monospacedDigit().foregroundStyle(.secondary) }.font(.system(size: 11))
-          Slider(value: Binding(get: { Preferences.manualWindSpeed }, set: { model.windChanged($0.rounded()) }), in: 0...100).accessibilityLabel("Wind speed").accessibilityValue(Preferences.displayUnits.wind(Preferences.manualWindSpeed))
-          HStack { Text("Cloud coverage"); Spacer(); Text("\(Int((Preferences.manualScene.manualCloudCover ?? 0) * 100))%").monospacedDigit().foregroundStyle(.secondary) }.font(.system(size: 11))
-          Slider(value: Binding(get: { Double(Preferences.manualScene.manualCloudCover ?? 0) * 100 }, set: { model.cloudCoverageChanged($0.rounded()) }), in: 0...100).accessibilityLabel("Cloud coverage")
+          Toggle(L("Fireworks"), isOn: Binding(get: { Preferences.manualScene.fireworks }, set: { model.fireworksChanged($0) }))
+            .toggleStyle(.switch).font(.system(size:11)).accessibilityLabel(L("Fireworks overlay"))
+          if Preferences.manualScene.fireworks {
+            Picker(L("Fireworks type"),selection:Binding(get:{Preferences.manualScene.fireworkMode},set:{model.fireworkModeChanged($0)})) {
+              ForEach(FireworkMode.allCases,id: \.rawValue) {Text(L($0.title)).tag($0)}
+            }.font(.system(size:11)).accessibilityLabel(L("Fireworks type"))
+          }
+          HStack { Text(L("Intensity")); Spacer(); Text(L(Preferences.snowfall.title)).foregroundStyle(.secondary) }.font(.system(size: 11))
+          Slider(value: Binding(get: { Double(Preferences.snowfall.rawValue) }, set: { model.intensityChanged(Snowfall(rawValue: Int($0.rounded())) ?? .steady) }), in: 0...Double(Snowfall.allCases.count - 1), step: 1).accessibilityLabel(L("Intensity"))
+          HStack { Text(L("Wind")); Spacer(); Text(Preferences.displayUnits.wind(Preferences.manualWindSpeed)).monospacedDigit().foregroundStyle(.secondary) }.font(.system(size: 11))
+          Slider(value: Binding(get: { Preferences.manualWindSpeed }, set: { model.windChanged($0.rounded()) }), in: 0...100).accessibilityLabel(L("Wind speed")).accessibilityValue(Preferences.displayUnits.wind(Preferences.manualWindSpeed))
+          HStack { Text(L("Cloud coverage")); Spacer(); Text("\(Int((Preferences.manualScene.manualCloudCover ?? 0) * 100))%").monospacedDigit().foregroundStyle(.secondary) }.font(.system(size: 11))
+          Slider(value: Binding(get: { Double(Preferences.manualScene.manualCloudCover ?? 0) * 100 }, set: { model.cloudCoverageChanged($0.rounded()) }), in: 0...100).accessibilityLabel(L("Cloud coverage"))
           VStack(spacing: 6) {
-            HStack { Text("Temperature"); Spacer(); Text(SurfaceTemperature.caption(Preferences.manualTemperature)).monospacedDigit().foregroundStyle(.secondary) }.font(.system(size: 11))
+            HStack { Text(L("Temperature")); Spacer(); Text(SurfaceTemperature.caption(Preferences.manualTemperature)).monospacedDigit().foregroundStyle(.secondary) }.font(.system(size: 11))
             TemperatureSlider(value: Binding(get: { Preferences.manualTemperature }, set: { model.temperatureChanged($0) }),
               range: Preferences.manualScene.temperatureRange)
             HStack {
-              Label("Frosted", systemImage: "snowflake").foregroundStyle(.blue)
+              Label(L("Frosted"), systemImage: "snowflake").foregroundStyle(.blue)
               Spacer()
-              Text("Neutral").foregroundStyle(.secondary)
+              Text(L("Neutral")).foregroundStyle(.secondary)
               Spacer()
-              Label("Heat", systemImage: "sun.max").foregroundStyle(Preferences.manualScene.permitsHeat ? .orange : .secondary)
+              Label(L("Heat"), systemImage: "sun.max").foregroundStyle(Preferences.manualScene.permitsHeat ? .orange : .secondary)
             }.font(.system(size: 9))
           }
         }.padding(15).background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 17))
@@ -519,11 +542,11 @@ struct AeolianMenuView: View {
   private var presets: some View {
     VStack(spacing: 8) {
       Button { model.createPresetForEditing(); draftName = model.library.name } label: {
-        Label("New atmosphere", systemImage: "plus.circle").font(.system(size: 12, weight: .medium))
+        Label(L("New atmosphere"), systemImage: "plus.circle").font(.system(size: 12, weight: .medium))
           .frame(maxWidth: .infinity, alignment: .leading).padding(12)
       }.buttonStyle(MenuPressStyle())
       if model.library.presets.isEmpty {
-        Text("Pick your layers, then Save. Your atmospheres will be ready here whenever you want them.")
+        Text(L("Pick your layers, then Save. Your atmospheres will be ready here whenever you want them."))
           .font(.system(size: 11)).foregroundStyle(.secondary).padding(12)
       }
       ForEach(model.library.presets) { preset in
@@ -545,19 +568,19 @@ struct AeolianMenuView: View {
           Button { model.togglePresetOptions(preset.id) } label: {
             Image(systemName: "chevron.down").rotationEffect(.degrees(expandedPreset == preset.id ? 180 : 0))
               .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).frame(width: 28, height: 34)
-          }.buttonStyle(MenuPressStyle()).accessibilityLabel("Options for \(preset.name)").help("Edit or delete")
+          }.buttonStyle(MenuPressStyle()).accessibilityLabel(L("Options for %@", preset.name)).help(L("Edit or delete"))
         }
         if expandedPreset == preset.id {
           Divider().opacity(0.35).padding(.horizontal, 11)
           HStack(spacing: 8) {
             Button {
               model.editPreset(preset); draftName = preset.name
-            } label: { Label("Edit", systemImage: "pencil").frame(maxWidth: .infinity).padding(.vertical, 10) }
-              .buttonStyle(MenuPressStyle()).accessibilityLabel("Edit \(preset.name)")
+            } label: { Label(L("Edit"), systemImage: "pencil").frame(maxWidth: .infinity).padding(.vertical, 10) }
+              .buttonStyle(MenuPressStyle()).accessibilityLabel(L("Edit %@", preset.name))
             Button {
               expandedPreset = nil; model.removePreset(preset.id); draftName = model.library.name
-            } label: { Label("Delete", systemImage: "trash").foregroundStyle(.red).frame(maxWidth: .infinity).padding(.vertical, 10) }
-              .buttonStyle(MenuPressStyle()).accessibilityLabel("Delete \(preset.name)")
+            } label: { Label(L("Delete"), systemImage: "trash").foregroundStyle(.red).frame(maxWidth: .infinity).padding(.vertical, 10) }
+              .buttonStyle(MenuPressStyle()).accessibilityLabel(L("Delete %@", preset.name))
           }.font(.system(size: 11)).padding(5)
         }
         }.background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 14))
@@ -593,19 +616,20 @@ struct AeolianMenuView: View {
           }.font(.system(size: 24)).foregroundStyle(.blue)
           VStack(alignment: .leading, spacing: 4) {
             Text(model.place.components(separatedBy: ",").first ?? model.place).font(.system(size: 12, weight: .medium)).lineLimit(1).help(model.place)
-            Text(reading.condition.localizedCapitalized).font(.system(size: 10.5)).foregroundStyle(.secondary)
+            Text(L(reading.condition)).font(.system(size: 10.5)).foregroundStyle(.secondary)
           }
           Spacer(minLength: 0)
         }.padding(.vertical, 4)
       } else { hero }
       attribution
+      if let celebration = model.activeScene?.celebration { celebrationNotice(celebration) }
       if let reading = model.reading {
-        Text("Weather measurements").font(.system(size: 11, weight: .medium))
+        Text(L("Weather measurements")).font(.system(size: 11, weight: .medium))
           .frame(maxWidth: .infinity, alignment: .leading)
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
           ForEach(reading.menuMeasurements) { metric($0) }
         }
-        Text("Observed " + Date(timeIntervalSince1970: reading.time).formatted(date: .omitted, time: .shortened)
+        Text(L("Observed ") + Date(timeIntervalSince1970: reading.time).formatted(date: .omitted, time: .shortened)
           + (reading.isDay == 1 ? " · Daytime" : " · Nighttime"))
           .font(.system(size: 10)).foregroundStyle(.secondary)
         ForEach(reading.visibleAlerts(), id: \.id) { alert in
@@ -615,10 +639,22 @@ struct AeolianMenuView: View {
               .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 13))
           }
         }
-        if !reading.alertsAvailable { Text("Weather warnings unavailable").font(.system(size: 10)).foregroundStyle(.secondary) }
+        if !reading.alertsAvailable { Text(L("Weather warnings unavailable")).font(.system(size: 10)).foregroundStyle(.secondary) }
       }
       if let details = model.details { commands(details) }
     }
+  }
+  private func celebrationNotice(_ celebration: FireworkCelebration) -> some View {
+    Link(destination: celebration.searchURL) {
+      HStack(spacing: 8) {
+        Image(systemName: "party.popper").foregroundStyle(.orange)
+        Text(L("%@ – Find out more", L(celebration.name))).font(.system(size: 11, weight: .medium))
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 0)
+        Image(systemName: "arrow.up.right").font(.system(size: 9))
+      }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+    }.buttonStyle(.plain).accessibilityLabel(L("%@. Find out more on Google", L(celebration.name)))
   }
   private var attribution: some View {
       Link(destination: model.providerURL) {
@@ -628,18 +664,35 @@ struct AeolianMenuView: View {
           } else { Text(model.provider) }
           Image(systemName: "arrow.up.right").font(.system(size: 8))
         }.font(.system(size: 10)).foregroundStyle(.secondary)
-      }.buttonStyle(.plain).frame(maxWidth: .infinity).padding(.vertical, 3)
+      }.buttonStyle(.plain).accessibilityLabel(L("Weather data attribution · %@", model.provider))
+        .frame(maxWidth: .infinity).padding(.vertical, 3)
   }
   private var settings: some View {
     VStack(spacing: 8) {
       if let menu=nested.last {commands(menu)}
       else if let settingsSection,let menu=model.settings {
+        if settingsSection == .audio {
+          VStack(alignment:.leading,spacing:14) {
+            Toggle(L("Sound effects"),isOn:Binding(get:{!Preferences.audioMuted},set:{model.setAudioMuted(!$0)})).toggleStyle(.switch)
+            HStack {Text(L("Volume"));Spacer();Text("\(Int(Preferences.audioVolume*100))%").monospacedDigit()}
+            Slider(value:Binding(get:{Preferences.audioVolume},set:{model.setAudioVolume($0)}),in:0...1)
+              .accessibilityLabel(L("App volume")).accessibilityValue(L("%@ percent", String(Int(Preferences.audioVolume*100))))
+            Text(L("Rain, thunder and fireworks follow your atmosphere. Audio pauses when effects are hidden or your Mac sleeps.")).font(.system(size:11)).foregroundStyle(.secondary)
+            Divider()
+            Text(L("Screen recordings")).font(.system(size:12,weight:.medium))
+            Text(L("Your recording app chooses which audio to capture. Mute Aeolian here for a silent recording.")).font(.system(size:11)).foregroundStyle(.secondary)
+          }.padding(14).background(.primary.opacity(0.025),in:RoundedRectangle(cornerRadius:15))
+        }
         if settingsSection == .privacy,
           let permissions=menu.items.first(where:{$0.title == "Permissions & Activity"})?.submenu {
           commands(permissions)
         }
         ForEach(model.commands(in:menu).filter {settingsSection.includes($0) && $0.title != "Permissions & Activity"},id:\.self) {item in command(item)}
       } else {
+        Picker(L("Language"), selection: Binding(get: { AppLanguage.selection }, set: { model.setLanguage($0) })) {
+          Text(L("Automatic")).tag("")
+          ForEach(AppLanguage.allCases) { Text($0.name).tag($0.rawValue) }
+        }.padding(13).background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 15))
         if let item=model.settings?.items.first(where:{$0.title == "Personalise Aeolian…"}) {
           settingsTile("Personalisation",detail:"Appearance, accent colour, units and menu bar",symbol:"paintpalette") {model.invoke(item)}
         }
@@ -654,8 +707,8 @@ struct AeolianMenuView: View {
       HStack(spacing:12) {
         Image(systemName:symbol).font(.system(size:17)).foregroundStyle(Color.accentColor).frame(width:25)
         VStack(alignment:.leading,spacing:4) {
-          Text(title).font(.system(size:12,weight:.medium))
-          Text(detail).font(.system(size:9.5)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+          Text(L(title)).font(.system(size:12,weight:.medium))
+          Text(L(detail)).font(.system(size:9.5)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
         Spacer(minLength:4);Image(systemName:"chevron.right").font(.system(size:10)).foregroundStyle(.tertiary)
       }.frame(maxWidth:.infinity,alignment:.leading).padding(13)
@@ -666,7 +719,7 @@ struct AeolianMenuView: View {
     VStack(spacing: 2) {
     ForEach(model.commands(in: menu), id: \.self) { item in
       if item.isSeparatorItem { Divider().opacity(0.4).padding(.vertical, 7) }
-      else if item.isSectionHeader { Text(item.title).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 7) }
+      else if item.isSectionHeader { Text(L(item.title)).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 7) }
       else { command(item) }
     }
     }
@@ -684,28 +737,28 @@ struct AeolianMenuView: View {
         else if let image = item.image { Image(nsImage: image).resizable().scaledToFit().frame(width: 18, height: 18).foregroundStyle(.secondary) }
         else { Image(systemName: item.submenu == nil ? (item.state == .on ? "checkmark.circle.fill" : "circle") : "square.grid.2x2").frame(width: 18).foregroundStyle(item.state == .on ? Color.accentColor : Color.secondary.opacity(0.65)) }
         VStack(alignment: .leading, spacing: 4) {
-          Text(item.title).font(.system(size: 11.5)).multilineTextAlignment(.leading)
+          Text(L(item.title)).font(.system(size: 11.5)).multilineTextAlignment(.leading)
           if #available(macOS 14.4, *), let detail = item.subtitle, !detail.isEmpty {
-            Text(detail).font(.system(size: 9.5)).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+            Text(L(detail)).font(.system(size: 9.5)).foregroundStyle(.secondary).multilineTextAlignment(.leading)
           }
         }
         Spacer(minLength: 0)
         if item.submenu != nil { Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(.tertiary) }
       }.padding(.horizontal, 11).padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-    }.buttonStyle(MenuPressStyle()).disabled(!item.isEnabled).help(item.toolTip ?? item.title)
+    }.buttonStyle(MenuPressStyle()).disabled(!item.isEnabled).help(L(item.toolTip ?? item.title))
   }
   private var footer: some View {
     VStack(spacing: 10) {
       Divider().opacity(0.4)
       if page == "manual" || (page.isEmpty && !live && model.library.presets.isEmpty) {
         HStack {
-          if !model.canSave { Text("Choose an effect to save").font(.system(size: 9.5)).foregroundStyle(.secondary) }
+          if !model.canSave { Text(L("Choose an effect to save")).font(.system(size: 9.5)).foregroundStyle(.secondary) }
           Spacer()
           Button { saveCurrentPreset() } label: {
-            Label("Save", systemImage: "bookmark").font(.system(size: 12, weight: .medium))
+            Label(L("Save"), systemImage: "bookmark").font(.system(size: 12, weight: .medium))
               .frame(width: 104, height: 34).foregroundStyle(.white)
               .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 17))
-          }.buttonStyle(MenuPressStyle()).disabled(!model.canSave).accessibilityLabel("Save")
+          }.buttonStyle(MenuPressStyle()).disabled(!model.canSave).accessibilityLabel(L("Save"))
         }
       } else {
       HStack {
@@ -714,22 +767,19 @@ struct AeolianMenuView: View {
             HStack(spacing: 10) {
               Image(systemName: "arrow.triangle.2.circlepath").frame(width: 18).foregroundStyle(.secondary)
               VStack(alignment: .leading, spacing: 2) {
-                Text(update.title).font(.system(size: 11.5))
-                if model.storeUpdates {
-                  Text("Managed by App Store").font(.system(size: 8.5)).foregroundStyle(.secondary)
-                } else { HStack(spacing: 3) {
-                  Text("Last checked at: " + (model.lastUpdateCheck?.formatted(date: .omitted, time: .shortened) ?? "—") + " ·")
+                Text(L(update.title)).font(.system(size: 11.5))
+                HStack(spacing: 3) {
+                  Text(L("Last checked at %@", model.lastUpdateCheck?.formatted(.dateTime.hour().minute().locale(AppLanguage.current.locale)) ?? "—") + " ·")
                     .foregroundStyle(.secondary)
-                  Text(model.updateStatus).foregroundStyle(model.updateAvailable ? Color.orange : Color.secondary)
+                  Text(L(model.updateStatus)).foregroundStyle(model.updateAvailable ? Color.orange : Color.secondary)
                 }.font(.system(size: 8.5)).lineLimit(1).minimumScaleFactor(0.85)
-                }
               }
               Spacer(minLength: 0)
             }.padding(.horizontal, 11).padding(.vertical, 4).contentShape(Rectangle())
           }.buttonStyle(MenuPressStyle()).disabled(!update.isEnabled).frame(maxWidth: .infinity)
         }
         Button { model.close(); NSApp.terminate(nil) } label: { Image(systemName: "power").frame(width: 33, height: 31).foregroundStyle(.secondary) }
-          .buttonStyle(MenuPressStyle()).keyboardShortcut("q").accessibilityLabel("Quit Aeolian").help("Quit Aeolian")
+          .buttonStyle(MenuPressStyle()).keyboardShortcut("q").accessibilityLabel(L("Quit Aeolian")).help(L("Quit Aeolian"))
       }
       }
     }

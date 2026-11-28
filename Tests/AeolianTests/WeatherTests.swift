@@ -8,7 +8,8 @@ final class WeatherTests: XCTestCase {
   {
     WeatherSnapshot(
       time: Date().timeIntervalSince1970 - age, weatherCode: code, temperature: 12,
-      windSpeed: wind, windDirection: 270, precipitation: 1, isDay: day)
+      windSpeed: wind, windDirection: 270, precipitation: (51...99).contains(code) ? 1 : 0,
+      isDay: day)
   }
 
   func testEveryWMOConditionHasAnAppropriateEffect() {
@@ -44,11 +45,16 @@ final class WeatherTests: XCTestCase {
   }
 
   func testAPIRequestRoundsCoordinatesAndDecodesRealResponseShape() throws {
+    #if APP_STORE
+    XCTAssertNil(WeatherAPI.url(latitude: 51.507351, longitude: -0.127758))
+    #else
     let url = try XCTUnwrap(WeatherAPI.url(latitude: 51.507351, longitude: -0.127758))
     let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
     XCTAssertEqual(query.first { $0.name == "latitude" }?.value, "51.51")
     XCTAssertEqual(query.first { $0.name == "longitude" }?.value, "-0.13")
     XCTAssertEqual(url.scheme, "https")
+    XCTAssertTrue(query.first { $0.name == "current" }?.value?.contains("visibility") == true)
+    #endif
     XCTAssertNil(WeatherAPI.url(latitude: .nan, longitude: 0))
     XCTAssertNil(WeatherAPI.url(latitude: 91, longitude: 0))
     let data = Data(
@@ -64,7 +70,7 @@ final class WeatherTests: XCTestCase {
   }
 
   func testHTTPFailuresOversizedAndStaleResponsesAreRejected() throws {
-    let url = try XCTUnwrap(WeatherAPI.url(latitude: 0, longitude: 0))
+    let url = try XCTUnwrap(URL(string: "https://weather.example.test/fixture"))
     let ok = try XCTUnwrap(
       HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
     let limited = try XCTUnwrap(

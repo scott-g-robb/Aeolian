@@ -8,11 +8,18 @@ final class WelcomeAudio {
   private var player: AVAudioPlayer?
   private var stopping: Task<Void, Never>?
   private var played = false
+  private var observer:NSObjectProtocol?
+  init() {
+    observer=NotificationCenter.default.addObserver(forName:.aeolianAudioChanged,object:nil,queue:.main) { [weak self] _ in
+      self?.player?.volume=Preferences.audioMuted ? 0:Float(Preferences.audioVolume)*0.7
+    }
+  }
   /// Audio and Core Animation share a future start, after decoding/preparation.
   @discardableResult func play() -> CFTimeInterval {
-    guard !played, let url=Bundle.main.url(forResource:"IntroAudio",withExtension:"mp3"),
+    guard !played, !Preferences.audioMuted, let url=Bundle.main.url(forResource:"IntroAudio",withExtension:"mp3"),
       let sound=try? AVAudioPlayer(contentsOf:url) else { return CACurrentMediaTime()+0.12 }
     sound.prepareToPlay();sound.numberOfLoops=0
+    sound.volume=Float(Preferences.audioVolume)*0.7
     let start=CACurrentMediaTime()+0.12
     if sound.play(atTime:sound.deviceCurrentTime+0.12) {player=sound;played=true}
     return start
@@ -26,5 +33,5 @@ final class WelcomeAudio {
     }
     player=nil
   }
-  deinit {player?.stop()}
+  deinit {player?.stop();if let observer {NotificationCenter.default.removeObserver(observer)}}
 }

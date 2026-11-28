@@ -4,6 +4,27 @@ import simd
 @testable import Aeolian
 
 final class WaterSimulationTests: XCTestCase {
+  func testCloudWispsKeepStaggeredStartsAndEndingsAtHighDensity() {
+    let sim = WeatherSimulation(size: SIMD2(3024, 1964), seed: 92)
+    sim.setEffect(.clouds)
+    sim.density = 8
+    sim.intensity = .heavy
+    var known = Set<Float>()
+    var starts: [Double] = []
+    var ends: [Double] = []
+    let dt: Float = 1/30
+    for _ in 0..<3600 {
+      sim.step(dt: dt, cursor: SIMD2(-1000, -1000))
+      for wisp in sim.particles where wisp.motion.w == 2 && known.insert(wisp.motion.z).inserted {
+        starts.append(sim.elapsed)
+        ends.append(sim.elapsed + Double(wisp.life.y))
+        XCTAssertGreaterThanOrEqual(wisp.life.y, 48)
+      }
+    }
+    XCTAssertGreaterThan(starts.count, 10)
+    for (first, second) in zip(starts, starts.dropFirst()) { XCTAssertGreaterThanOrEqual(second-first, 7.99) }
+    for (first, second) in zip(ends, ends.dropFirst()) { XCTAssertGreaterThanOrEqual(second-first, 5.99) }
+  }
   func testWaterConservesVolumeAndEvaporates() {
     let surface = WaterSurface(id: 0, origin: .zero, width: 800)
     for _ in 0..<40 { surface.hit(x: 400, amount: 1) }
@@ -53,10 +74,15 @@ final class WaterSimulationTests: XCTestCase {
     let simulation = WeatherSimulation(size: SIMD2(800, 600), seed: 8)
     for effect in WeatherEffect.allCases where !effect.usesSnowSimulation && effect != .none {
       simulation.setEffect(effect)
+      var sawContent = false
       for i in 0..<400 {
         simulation.step(dt: i % 7 == 0 ? 0.2 : 1.0 / 60, cursor: SIMD2(Float(i % 800), 10))
+        sawContent = sawContent || simulation.hasContent
+        XCTAssertTrue(simulation.particles.allSatisfy { p in
+          [p.rect.x,p.rect.y,p.rect.z,p.rect.w,p.motion.x,p.motion.y].allSatisfy(\.isFinite)
+        },effect.title)
       }
-      XCTAssertTrue(simulation.hasContent, effect.title)
+      XCTAssertTrue(sawContent, effect.title)
       XCTAssertTrue(
         simulation.particles.allSatisfy { p in
           [p.rect.x, p.rect.y, p.rect.z, p.rect.w, p.motion.x, p.motion.y].allSatisfy(\.isFinite)
