@@ -376,5 +376,15 @@
   "Your atmospheres": "Suasana Anda",
   "Your own little world.": "Dunia kecilmu sendiri.",
   "Your recording app chooses which audio to capture. Mute Aeolian here for a silent recording.": "Aplikasi rekaman Anda memilih audio mana yang akan ditangkap.Mute Aeolian di sini untuk rekaman yang tenang.",
-  "macOS could not verify this update for opening. Your current Aeolian is unchanged. Please try again when a notarized release is available.": "macOS tidak dapat mengkonfirmasi pembaruan ini untuk pembukaan.Aeolian saat ini tidak berubah.Sila coba lagi ketika publikasi notaris tersedia."
+  "macOS could not verify this update for opening. Your current Aeolian is unchanged. Please try again when a notarized release is available.": "macOS tidak dapat mengkonfirmasi pembaruan ini untuk pembukaan.Aeolian saat ini tidak berubah.Sila coba lagi ketika publikasi notaris tersedia.",
+  "Environment Mode": "Mode lingkungan",
+  "Realistic": "Realistis",
+  "Immersive": "Imersif",
+  "Follow local conditions with occasional natural events.": "Mengikuti kondisi setempat dengan peristiwa alam sesekali.",
+  "Follow local conditions with richer atmosphere and more frequent natural events.": "Mengikuti kondisi setempat dengan suasana yang lebih kaya dan peristiwa alam yang lebih sering.",
+  "Wallpaper depth": "Kedalaman wallpaper",
+  "Let effects pass in front of and behind features in your wallpaper.": "Biarkan efek melintas di depan dan di belakang objek pada wallpaper.",
+  "Match macOS accent": "Ikuti warna aksen macOS",
+  "Pick a colour from the screen": "Pilih warna dari layar",
+  "Colour preview": "Pratinjau warna"
 }

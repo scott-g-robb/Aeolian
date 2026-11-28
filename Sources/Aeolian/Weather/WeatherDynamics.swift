@@ -81,8 +81,32 @@ enum SeasonalWeather {
     var wildlife: WeatherEffect?
     var strength: Float = 1
   }
+  static func companionMaterials(weather: WeatherSnapshot, date: Date, selected: WeatherEffect?) -> [WeatherEffect: Float] {
+    guard let selected, weather.precipitationRate < 0.35, ![.snow, .sleet, .hail, .storm, .lightning, .mist].contains(weather.effect)
+    else { return [:] }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = weather.timeZoneIdentifier.flatMap(TimeZone.init(identifier:)) ?? .current
+    let month = calendar.component(.month, from: date)
+    let season = (month - 1 + ((weather.latitude ?? 45) < 0 ? 6 : 0)) % 12 + 1
+    let warmth = weather.apparentTemperature ?? weather.temperature
+    let wind = weather.windSpeed
+    let temperate = (22...68).contains(abs(weather.latitude ?? 45))
+    switch selected {
+    case .mapleSeeds where temperate && (9...11).contains(season):
+      return [.leaves: Float(min(0.49, wind / 27))]
+    case .cottonwood where warmth > 19 && wind < 14:
+      return [.dandelionSeeds: Float(min(0.35, max(0, (14-wind)/17)))]
+    case .dandelionSeeds where temperate && season == 5 && warmth > 10 && warmth < 19:
+      return [.cherryBlossoms: Float(min(0.32, (19-warmth)/15))]
+    case .rosePetals where warmth > 18 && wind < 21:
+      return [.dandelionSeeds: Float(min(0.24, (21-wind)/28))]
+    default: return [:]
+    }
+  }
+
   static func overlays(weather: WeatherSnapshot, date: Date) -> Overlays {
-    let calendar = Calendar(identifier: .gregorian)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = weather.timeZoneIdentifier.flatMap(TimeZone.init(identifier:)) ?? .current
     let month = calendar.component(.month, from: date)
     let seasonalMonth = (month - 1 + ((weather.latitude ?? 45) < 0 ? 6 : 0)) % 12 + 1
     let rate = weather.precipitationRate
@@ -91,8 +115,7 @@ enum SeasonalWeather {
     let storm = [.storm, .lightning, .hail, .snow, .sleet].contains(weather.effect)
     guard !storm else { return Overlays() }
     var result = Overlays()
-    // Mutually exclusive scenarios: no clock buckets, random choice or cyclic lulls.
-    // Particle emitters/flocks still produce natural pauses within a chosen layer.
+    // Choose the main seasonal material; companion emitters can drift with it.
     if wind >= 5 && wind <= 65 {
       if [9, 10, 11, 12].contains(seasonalMonth), rate < 4 {
         result.material = [9, 10, 11].contains(seasonalMonth) && warmth >= 10 && wind < 16 && rate < 0.3

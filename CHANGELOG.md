@@ -1,5 +1,23 @@
 # Aeolian changes
 
+## 0.16.0 — A living desktop
+
+- Build 99 keeps the last effects frame available as fullscreen video closes. Particles move with the desktop during Space swipes and ease into and out of the pause. Stable wallpaper depth checks complete sooner.
+
+- Build 98 rechecks the displayed wallpaper after fullscreen, unlock, wake, Space changes and screen-saver exit. Settings and Live Weather icons follow the selected Aeolian accent.
+
+- Build 97 keeps the effects frozen and visible while swiping into fullscreen. On returning to the desktop, the effects resume from the retained frame as soon as the desktop settles.
+
+- Build 96 pauses the scene through horizontal Space swipes and full-screen transitions. The overlays stay hidden until the desktop settles, and window and Dock deposits return without a motion impulse.
+- Build 96 follows the colours of individual firework stars and lights nearby window edges above frost. Lightning can cross wallpaper features, and drifting leaves have a wider range of depths.
+- Build 96 adds a wallpaper depth switch in setup and Weather & Desktop. The accent picker locks hue while you drag its colour field and adds a live swatch, a screen eyedropper and a Match macOS accent option.
+
+- Rain, snow, drifting material, wildlife, clouds, fog and fireworks can pass behind features in the wallpaper. Aeolian estimates depth locally with Vision and Depth Anything V2. It caches depth by wallpaper and adjusts it to each display's crop.
+- Native aerial and dynamic wallpapers can use occasional desktop-only samples with Screenshot Access. Aeolian reuses cached depth for a matching scene and suspends occlusion when the wallpaper is moving.
+- Live Weather adds Realistic and Immersive modes in Settings → Weather & Desktop → Environment Mode. Both follow live local conditions. Immersive strengthens compatible effects and shortens the gaps between natural events.
+- Local conditions shape ground mist, haze, sun shafts, moonlight, pollen, dust and insects. Randomly timed gusts, leaf vortices, migrating flocks, wildlife landings, sunbreaks, meteors and polar auroras vary the scene throughout the day.
+- Condensation gathers on window edges and evaporates gradually. Humidity and temperature affect drying puddles and melting snow and frost. Localized lightning and fireworks light the scene and its water reflections. Wind audio follows wind speed, particle density and gusts.
+
 ## 0.15.1 — Review stability and updates
 
 - Build 94 renders live rain and drizzle only when Apple Weather reports measurable current precipitation. Splash volume follows local water depth, so shallow puddles stay quiet.

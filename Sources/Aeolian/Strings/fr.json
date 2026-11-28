@@ -376,5 +376,15 @@
   "Your atmospheres": "Vos ambiances",
   "Your own little world.": "Votre propre petit monde.",
   "Your recording app chooses which audio to capture. Mute Aeolian here for a silent recording.": "Votre application d'enregistrement choisit quel audio à capturer. Mute Aeolian ici pour une enregistrement silencieuse.",
-  "macOS could not verify this update for opening. Your current Aeolian is unchanged. Please try again when a notarized release is available.": "macOS ne pouvait pas vérifier cette mise à jour pour l'ouverture. votre Aeolian actuel est inchangé. s'il vous plaît essayer à nouveau lorsque une publication notariée est disponible."
+  "macOS could not verify this update for opening. Your current Aeolian is unchanged. Please try again when a notarized release is available.": "macOS ne pouvait pas vérifier cette mise à jour pour l'ouverture. votre Aeolian actuel est inchangé. s'il vous plaît essayer à nouveau lorsque une publication notariée est disponible.",
+  "Environment Mode": "Mode environnemental",
+  "Realistic": "Réaliste",
+  "Immersive": "Immersif",
+  "Follow local conditions with occasional natural events.": "Suit les conditions locales avec quelques événements naturels.",
+  "Follow local conditions with richer atmosphere and more frequent natural events.": "Suit les conditions locales avec une ambiance plus riche et des événements naturels plus fréquents.",
+  "Wallpaper depth": "Profondeur du fond d’écran",
+  "Let effects pass in front of and behind features in your wallpaper.": "Les effets passent devant et derrière les éléments du fond d’écran.",
+  "Match macOS accent": "Utiliser la couleur d’accentuation de macOS",
+  "Pick a colour from the screen": "Prélever une couleur à l’écran",
+  "Colour preview": "Aperçu de la couleur"
 }

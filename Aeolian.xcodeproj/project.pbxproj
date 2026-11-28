@@ -514,6 +514,24 @@
 			<key>fileRef</key>
 			<string>C091CF63DEDC94AA4E195726</string>
 		</dict>
+		<key>0C9D148DCC8B21F9C0D37E9B</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/Desktop/WallpaperDepth.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>F2AE2BFE883C869D6A943CB8</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>0C9D148DCC8B21F9C0D37E9B</string>
+		</dict>
 		<key>7076A7F6C1249B6D340FEABA</key>
 		<dict>
 			<key>isa</key>
@@ -639,6 +657,24 @@
 			<string>PBXBuildFile</string>
 			<key>fileRef</key>
 			<string>11D57C8265EC32550AAA2E15</string>
+		</dict>
+		<key>3D1721C6B1C259CB0BD9FFB4</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/Rendering/EnvironmentRenderer.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>ED774DFC121049A14C0E869A</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>3D1721C6B1C259CB0BD9FFB4</string>
 		</dict>
 		<key>0B92F296D85B46796C8B63F6</key>
 		<dict>
@@ -820,6 +856,24 @@
 			<key>fileRef</key>
 			<string>BAD835B096B66679883C0430</string>
 		</dict>
+		<key>FC84C767AED3F56FC060DA37</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/Rendering/WallpaperDepthShader.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>D593C68F278D69CBE24B3E51</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>FC84C767AED3F56FC060DA37</string>
+		</dict>
 		<key>2768DBB56659469D2F5EA770</key>
 		<dict>
 			<key>isa</key>
@@ -927,6 +981,24 @@
 			<string>PBXBuildFile</string>
 			<key>fileRef</key>
 			<string>095D9CCA0251DACE4019BDFA</string>
+		</dict>
+		<key>5AC13C85E6AAC76E8C673537</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Sources/Aeolian/Simulation/Environment.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+		</dict>
+		<key>E23CE8EAA466FABDBB4FE53A</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>5AC13C85E6AAC76E8C673537</string>
 		</dict>
 		<key>ECD0FF304BCA583A75B64451</key>
 		<dict>
@@ -1706,6 +1778,7 @@
 				<string>000601CE30F913470C1D6A2F</string>
 				<string>F65A69A1543C2C0916684AB1</string>
 				<string>C091CF63DEDC94AA4E195726</string>
+				<string>0C9D148DCC8B21F9C0D37E9B</string>
 				<string>7076A7F6C1249B6D340FEABA</string>
 				<string>069803FB3027481DCE6429C4</string>
 				<string>510612EC3C80491259772FF3</string>
@@ -1713,6 +1786,7 @@
 				<string>E4ED3E9A41CF7C6B3E6D1C15</string>
 				<string>2259FEBC614AAFFCDE435127</string>
 				<string>11D57C8265EC32550AAA2E15</string>
+				<string>3D1721C6B1C259CB0BD9FFB4</string>
 				<string>0B92F296D85B46796C8B63F6</string>
 				<string>A3FA2520967498143C394A54</string>
 				<string>177B91ADFE1F85F5A92F0142</string>
@@ -1723,12 +1797,14 @@
 				<string>2C541A8E00CE97700A15C8B3</string>
 				<string>51F5F80C3D82FFBA04043477</string>
 				<string>BAD835B096B66679883C0430</string>
+				<string>FC84C767AED3F56FC060DA37</string>
 				<string>2768DBB56659469D2F5EA770</string>
 				<string>27C8672E2B50E046982B1EB9</string>
 				<string>2C1536A69D7BD30C2195A4AF</string>
 				<string>5852524F041C4CC702FCDEE6</string>
 				<string>CC177CBCD0C1EA87C5D7F2AC</string>
 				<string>095D9CCA0251DACE4019BDFA</string>
+				<string>5AC13C85E6AAC76E8C673537</string>
 				<string>ECD0FF304BCA583A75B64451</string>
 				<string>C8E97B82F40EA351A60AF8A3</string>
 				<string>6FBC48672E7D5DBD0B1A4014</string>
@@ -1834,6 +1910,7 @@
 				<string>88BF4B6C756D95545799F9DD</string>
 				<string>7485DDD479B6BD8C42D94F57</string>
 				<string>488887537DAC12BE1AFA388F</string>
+				<string>F2AE2BFE883C869D6A943CB8</string>
 				<string>FDFC2B0A7254CE38AEB1585D</string>
 				<string>E7BC1870224B226EBAAA34F9</string>
 				<string>9AC2C907277B69E5402271EA</string>
@@ -1841,6 +1918,7 @@
 				<string>F909AF55E7C83883638A5D1C</string>
 				<string>3A594AC8D8D2005C24B1DFC0</string>
 				<string>7F3C4626CBF8F10697BE11FB</string>
+				<string>ED774DFC121049A14C0E869A</string>
 				<string>9F1C06A62938A0BDA533C9F2</string>
 				<string>8C1F8D2C7165D96217EF155D</string>
 				<string>1FE1736363A83AA0887B16FF</string>
@@ -1851,12 +1929,14 @@
 				<string>55F4C1F4A22C6D8C4EE18742</string>
 				<string>5D161B7FB9F98CFF163DA944</string>
 				<string>D1229B0B7CB0BAEE3B0F2154</string>
+				<string>D593C68F278D69CBE24B3E51</string>
 				<string>EE3F6395CDDE51C69AFC6101</string>
 				<string>25478E7E88EF86116D6F2F06</string>
 				<string>1C1A8CB33D55E73317A626CE</string>
 				<string>27064F1ED12097A3508EB945</string>
 				<string>358ED632D7A57B105AF3510C</string>
 				<string>FCC9D9188F8DDDAD5B079592</string>
+				<string>E23CE8EAA466FABDBB4FE53A</string>
 				<string>120EAAE29E0366128D10FC20</string>
 				<string>E7B60CD393348CD08DA940FD</string>
 				<string>B567FAC15028E7AC7305FF42</string>
@@ -1938,6 +2018,9 @@ rm -rf "$resources/Sounds"
 cp -R -X "$SRCROOT/Resources/Sounds" "$resources/Sounds"
 rm -rf "$resources/Strings"
 cp -R -X "$SRCROOT/Sources/Aeolian/Strings" "$resources/Strings"
+rm -rf "$resources/DepthAnythingV2SmallF16P6.mlmodelc"
+xcrun coremlcompiler compile "$SRCROOT/Sources/Aeolian/Models/DepthAnythingV2SmallF16P6.mlpackage" "$resources"
+cp -X "$SRCROOT/Sources/Aeolian/Models/Apache-2.0.txt" "$resources/DepthAnything-LICENSE.txt"
 # Remove inherited download metadata only from our newly assembled build resources.
 /usr/bin/xattr -dr com.apple.quarantine "$resources"
 </string>

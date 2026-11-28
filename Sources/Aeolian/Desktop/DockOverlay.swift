@@ -11,9 +11,16 @@ final class DockOverlay {
   private var scale: CGFloat = 1
   private let occlusionMask = WindowOcclusionMask()
   private var occludingWindows: [CGRect] = []
+  private var desktopFrame: DesktopFramePresentation = .desktop
+  private var lastPresentedDrawable: CAMetalDrawable?
 
   func setOccludingWindows(_ frames: [CGRect]) {
     occludingWindows = frames
+    updateOcclusion()
+  }
+
+  func setDesktopFrame(_ frame: DesktopFramePresentation) {
+    desktopFrame = frame
     updateOcclusion()
   }
 
@@ -21,7 +28,7 @@ final class DockOverlay {
     occlusionMask.apply(
       to: layer,
       bounds: CGRect(x: 0, y: 0, width: screenFrame.width, height: height),
-      excluding: occludingWindows)
+      excluding: occludingWindows, presentation: desktopFrame, pinnedAcrossSpaces: window.isPinnedAcrossSpaces)
   }
 
   func setDetailedRendering(_ detailed: Bool) {
@@ -84,11 +91,17 @@ final class DockOverlay {
 
   /// A cleared frame with no snow to show, the strip shrunk to a line so its larger frames go back.
   func emptyFrame() -> (drawable: CAMetalDrawable, pass: MTLRenderPassDescriptor)? {
+    lastPresentedDrawable = nil
     if height != 1 {
       height = 1
       place()
     }
     return frame()
+  }
+
+  func present(_ drawable: CAMetalDrawable, into command: MTLCommandBuffer) {
+    command.present(drawable)
+    lastPresentedDrawable = drawable
   }
 
   private func frame() -> (drawable: CAMetalDrawable, pass: MTLRenderPassDescriptor)? {
@@ -103,6 +116,7 @@ final class DockOverlay {
   }
 
   func close() {
+    lastPresentedDrawable = nil
     window.orderOut(nil)
   }
 

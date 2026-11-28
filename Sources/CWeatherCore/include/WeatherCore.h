@@ -10,6 +10,7 @@ void sh_rain_destroy(SHRainMixer *mixer);
 void sh_rain_texture(SHRainMixer *mixer,const float *left,const float *right,uint32_t frames);
 void sh_rain_soft_texture(SHRainMixer *mixer,const float *left,const float *right,uint32_t frames);
 void sh_rain_control(SHRainMixer *mixer,float ambient,uint32_t enabled);
+void sh_rain_wind(SHRainMixer *mixer,float intensity);
 void sh_rain_mix(SHRainMixer *mixer,float softness,float duckDepth);
 uint32_t sh_rain_enqueue(SHRainMixer *mixer,const float *left,const float *right,uint32_t frames,float rate,float gain,float pan);
 void sh_rain_render(SHRainMixer *mixer,float *left,float *right,uint32_t frames);

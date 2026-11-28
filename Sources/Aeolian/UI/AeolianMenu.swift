@@ -222,6 +222,7 @@ struct AeolianMenuView: View {
   @State private var draftName: String
   private var expandedPreset: UUID? { get { navigation.expandedPreset } nonmutating set { navigation.expandedPreset = newValue } }
   private var live: Bool { Preferences.liveWeather }
+  private var accent: Color { Color(AeolianAppearance.accent) }
   private let categories = ["Weather", "Drift", "Wildlife", "Advanced"]
   var pointerX: CGFloat
   init(model: AeolianMenuModel, page: String = "", category: Int = 0, pointerX: CGFloat = 160) {
@@ -257,7 +258,7 @@ struct AeolianMenuView: View {
     .environment(\.locale, AppLanguage.current.locale)
     .environment(\.layoutDirection, AppLanguage.current.rightToLeft ? .rightToLeft : .leftToRight)
     .preferredColorScheme(Preferences.interfaceAppearance.scheme)
-    .accentColor(Color(AeolianAppearance.accent)).tint(Color(AeolianAppearance.accent))
+    .tint(accent)
     .onExitCommand { if page.isEmpty { model.close() } else { back() } }
     .animation(animation, value: page)
     .animation(animation, value: category)
@@ -277,7 +278,7 @@ struct AeolianMenuView: View {
           .accessibilityLabel(L("Back"))
       } else if let image = model.appArtwork {
         Image(nsImage: image).resizable().frame(width: 29, height: 29)
-      } else { Image(systemName: "cloud.sun.fill").font(.system(size: 28)).symbolRenderingMode(.palette).foregroundStyle(.orange, .blue) }
+      } else { Image(systemName: "cloud.sun.fill").font(.system(size: 28)).symbolRenderingMode(.palette).foregroundStyle(accent, accent.opacity(0.6)) }
       VStack(alignment: .leading, spacing: 3) {
         Text(L(page.isEmpty ? "Aeolian" : page == "manual" ? "Make it yours" : page == "presets" ? "Your atmospheres" : page == "weather" ? "Local weather" : nestedTitles.last ?? settingsSection?.rawValue ?? "Settings"))
           .font(.system(size: 16, weight: .semibold, design: .rounded))
@@ -362,8 +363,8 @@ struct AeolianMenuView: View {
         } else { EffectIcon(effect: effect, size: 47) }
       }
         .font(.system(size: 47, weight: .light)).symbolRenderingMode(.palette)
-        .foregroundStyle(Color.orange.opacity(0.9), Color.blue.opacity(0.8), Color.cyan.opacity(0.55))
-        .shadow(color: Color(AeolianAppearance.accent).opacity(0.15), radius: 15, y: 6).frame(width: 69, height: 69)
+        .foregroundStyle(accent, accent.opacity(0.72), accent.opacity(0.5))
+        .shadow(color: accent.opacity(0.15), radius: 15, y: 6).frame(width: 69, height: 69)
       }
     }.frame(maxWidth: .infinity)
       if live, let reading = model.reading {
@@ -375,7 +376,7 @@ struct AeolianMenuView: View {
         }
       }
     }.padding(16)
-      .background(LinearGradient(colors: [Color(AeolianAppearance.accent).opacity(0.065), .cyan.opacity(0.02), .orange.opacity(0.035)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 22))
+      .background(LinearGradient(colors: [accent.opacity(0.065), .clear, accent.opacity(0.035)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 22))
   }
   private func temperatureStat(_ title: String, value: Double?) -> some View {
     VStack(spacing: 3) {
@@ -418,7 +419,7 @@ struct AeolianMenuView: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 2), spacing: 6) {
           ForEach(model.activeLayers) { layer in
             HStack(spacing: 7) {
-              EffectIcon(effect: layer.effect, size: 13).font(.system(size: 13)).foregroundStyle(tint(layer.effect))
+              EffectIcon(effect: layer.effect, size: 13).font(.system(size: 13)).foregroundStyle(accent)
                 .frame(width: 16, height: 16).accessibilityHidden(true)
               Text(L(layer.title)).font(.system(size: 10.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.85)
               Spacer(minLength: 0)
@@ -449,8 +450,8 @@ struct AeolianMenuView: View {
   private func mode(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Label(L(title), systemImage: symbol).font(.system(size: 11, weight: .medium)).frame(maxWidth: .infinity).padding(.vertical, 10)
-        .background(selected ? Color.accentColor.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 11))
-        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+        .background(selected ? accent.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 11))
+        .foregroundStyle(selected ? accent : Color.secondary)
     }.buttonStyle(MenuPressStyle()).accessibilityAddTraits(selected ? .isSelected : [])
   }
   private var manual: some View {
@@ -481,8 +482,8 @@ struct AeolianMenuView: View {
               Image(systemName: ["cloud.sun", "leaf", "bird", "slider.horizontal.3"][index]).font(.system(size: 14))
               Text(L(categories[index])).font(.system(size: 9.5, weight: .medium)).lineLimit(1)
             }.frame(maxWidth: .infinity).padding(.vertical, 9)
-              .background(category == index ? Color.accentColor.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 11))
-              .foregroundStyle(category == index ? Color.accentColor : Color.secondary)
+              .background(category == index ? accent.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 11))
+              .foregroundStyle(category == index ? accent : Color.secondary)
           }.buttonStyle(MenuPressStyle()).accessibilityLabel(L(categories[index]))
         }
       }.padding(3).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14))
@@ -493,12 +494,12 @@ struct AeolianMenuView: View {
             Button { model.invoke(item) } label: {
               VStack(spacing: 9) {
                 EffectIcon(effect: effect).font(.system(size: 27, weight: .light)).symbolRenderingMode(.palette)
-                  .foregroundStyle(tint(effect), tint(effect).opacity(0.55)).frame(height: 35)
+                  .foregroundStyle(accent, accent.opacity(0.55)).frame(height: 35)
                 Text(L(effect.title)).font(.system(size: 9.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
               }.frame(maxWidth: .infinity).padding(.vertical, 12)
-                .background(item.state == .on ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 15))
+                .background(item.state == .on ? accent.opacity(0.15) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 15))
                 .overlay(alignment: .topTrailing) {
-                  if item.state == .on { Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(Color.accentColor).padding(6) }
+                  if item.state == .on { Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(accent).padding(6) }
                 }
             }.buttonStyle(MenuPressStyle()).disabled(!item.isEnabled)
               .accessibilityAddTraits(item.state == .on ? .isSelected : [])
@@ -527,7 +528,7 @@ struct AeolianMenuView: View {
             TemperatureSlider(value: Binding(get: { Preferences.manualTemperature }, set: { model.temperatureChanged($0) }),
               range: Preferences.manualScene.temperatureRange)
             HStack {
-              Label(L("Frosted"), systemImage: "snowflake").foregroundStyle(.blue)
+              Label(L("Frosted"), systemImage: "snowflake").foregroundStyle(accent)
               Spacer()
               Text(L("Neutral")).foregroundStyle(.secondary)
               Spacer()
@@ -556,13 +557,13 @@ struct AeolianMenuView: View {
             model.switchPreset(preset); draftName = preset.name
           } label: {
             HStack(spacing: 12) {
-              EffectIcon(effect: preset.icon).font(.system(size: 24)).foregroundStyle(tint(preset.icon)).frame(width: 32, height: 32)
+              EffectIcon(effect: preset.icon).font(.system(size: 24)).foregroundStyle(accent).frame(width: 32, height: 32)
               VStack(alignment: .leading, spacing: 4) {
                 Text(preset.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
                 Text(preset.scene.summary).font(.system(size: 9.5)).foregroundStyle(.secondary).lineLimit(2)
               }
               Spacer(minLength: 0)
-              if !live && model.library.selectedID == preset.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).font(.system(size: 11)) }
+              if !live && model.library.selectedID == preset.id { Image(systemName: "checkmark").foregroundStyle(accent).font(.system(size: 11)) }
             }.padding(11).frame(maxWidth: .infinity, alignment: .leading)
           }.buttonStyle(MenuPressStyle()).accessibilityLabel(preset.name).accessibilityHint(preset.scene.summary)
           Button { model.togglePresetOptions(preset.id) } label: {
@@ -596,15 +597,6 @@ struct AeolianMenuView: View {
   private var effects: [WeatherEffect] {
     category == 1 ? WeatherEffect.seasonal : category == 2 ? WeatherEffect.wildlife : [.snow, .rain, .drizzle, .storm, .lightning, .sleet, .hail, .mist, .clouds, .sunlight]
   }
-  private func tint(_ effect: WeatherEffect) -> Color {
-    switch effect {
-    case .leaves, .mapleSeeds: return .orange
-    case .cherryBlossoms, .rosePetals: return .pink
-    case .sunlight, .fireflies: return .yellow
-    case .birds, .butterflies: return .teal
-    default: return .blue
-    }
-  }
   private var weatherDetails: some View {
     VStack(spacing: 8) {
       if let reading = model.reading {
@@ -613,7 +605,7 @@ struct AeolianMenuView: View {
             if model.presentationEffect == .none || model.presentationEffect == .sunlight {
               Image(systemName: model.presentationSymbol)
             } else { EffectIcon(effect: model.presentationEffect, size: 24) }
-          }.font(.system(size: 24)).foregroundStyle(.blue)
+          }.font(.system(size: 24)).foregroundStyle(accent)
           VStack(alignment: .leading, spacing: 4) {
             Text(model.place.components(separatedBy: ",").first ?? model.place).font(.system(size: 12, weight: .medium)).lineLimit(1).help(model.place)
             Text(L(reading.condition)).font(.system(size: 10.5)).foregroundStyle(.secondary)
@@ -705,7 +697,7 @@ struct AeolianMenuView: View {
   private func settingsTile(_ title:String,detail:String,symbol:String,action:@escaping()->Void) -> some View {
     Button(action:action) {
       HStack(spacing:12) {
-        Image(systemName:symbol).font(.system(size:17)).foregroundStyle(Color.accentColor).frame(width:25)
+        Image(systemName:symbol).font(.system(size:17)).foregroundStyle(accent).frame(width:25)
         VStack(alignment:.leading,spacing:4) {
           Text(L(title)).font(.system(size:12,weight:.medium))
           Text(L(detail)).font(.system(size:9.5)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
@@ -735,7 +727,7 @@ struct AeolianMenuView: View {
       HStack(spacing: 10) {
         if let symbol { Image(systemName: symbol).frame(width: 18).foregroundStyle(.secondary) }
         else if let image = item.image { Image(nsImage: image).resizable().scaledToFit().frame(width: 18, height: 18).foregroundStyle(.secondary) }
-        else { Image(systemName: item.submenu == nil ? (item.state == .on ? "checkmark.circle.fill" : "circle") : "square.grid.2x2").frame(width: 18).foregroundStyle(item.state == .on ? Color.accentColor : Color.secondary.opacity(0.65)) }
+        else { Image(systemName: item.submenu == nil ? (item.state == .on ? "checkmark.circle.fill" : "circle") : "square.grid.2x2").frame(width: 18).foregroundStyle(item.state == .on ? accent : Color.secondary.opacity(0.65)) }
         VStack(alignment: .leading, spacing: 4) {
           Text(L(item.title)).font(.system(size: 11.5)).multilineTextAlignment(.leading)
           if #available(macOS 14.4, *), let detail = item.subtitle, !detail.isEmpty {
@@ -757,7 +749,7 @@ struct AeolianMenuView: View {
           Button { saveCurrentPreset() } label: {
             Label(L("Save"), systemImage: "bookmark").font(.system(size: 12, weight: .medium))
               .frame(width: 104, height: 34).foregroundStyle(.white)
-              .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 17))
+              .background(accent, in: RoundedRectangle(cornerRadius: 17))
           }.buttonStyle(MenuPressStyle()).disabled(!model.canSave).accessibilityLabel(L("Save"))
         }
       } else {

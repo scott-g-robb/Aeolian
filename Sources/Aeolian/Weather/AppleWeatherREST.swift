@@ -7,7 +7,10 @@ enum AppleWeatherREST {
   private struct Response: Decodable { let currentWeather: Current }
   private struct DailyResponse: Decodable {
     struct Daily: Decodable {
-      struct Day: Decodable { let temperatureMax: Double?; let temperatureMin: Double? }
+      struct Day: Decodable {
+        let temperatureMax: Double?; let temperatureMin: Double?
+        let sunrise: String?; let sunset: String?
+      }
       let days: [Day]
     }
     let forecastDaily: Daily
@@ -56,13 +59,14 @@ enum AppleWeatherREST {
     guard data.count < 1_048_576 else { throw URLError(.dataLengthExceedsMaximum) }
     let current = try JSONDecoder().decode(Response.self, from: data).currentWeather
     let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    var observation = formatter.date(from: current.asOf)
-    if observation == nil {
+    func parse(_ text: String?) -> Date? {
+      guard let text else { return nil }
+      formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+      if let date = formatter.date(from: text) { return date }
       formatter.formatOptions = [.withInternetDateTime]
-      observation = formatter.date(from: current.asOf)
+      return formatter.date(from: text)
     }
-    guard let observation else { throw URLError(.cannotParseResponse) }
+    guard let observation = parse(current.asOf) else { throw URLError(.cannotParseResponse) }
     let condition = WeatherCondition.allCases.first {
       $0.rawValue.lowercased() == current.conditionCode.lowercased()
     }
@@ -79,6 +83,8 @@ enum AppleWeatherREST {
     snapshot.apparentTemperature = current.temperatureApparent
     if let today = try? JSONDecoder().decode(DailyResponse.self, from: data).forecastDaily.days.first {
       snapshot.setDailyTemperatures(high: today.temperatureMax, low: today.temperatureMin)
+      snapshot.sunrise = parse(today.sunrise)
+      snapshot.sunset = parse(today.sunset)
     }
     snapshot.preferredEffect = mapping.effect
     snapshot.reportedCondition = condition?.accessibilityDescription ?? "Cloudy"
@@ -87,13 +93,6 @@ enum AppleWeatherREST {
     if let collection = try? JSONDecoder().decode(AlertResponse.self, from: data).weatherAlerts {
       snapshot.alertsAvailable = true
       snapshot.alerts = collection.alerts.prefix(128).compactMap { alert in
-        func parse(_ text: String?) -> Date? {
-          guard let text else { return nil }
-          formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-          if let date = formatter.date(from: text) { return date }
-          formatter.formatOptions = [.withInternetDateTime]
-          return formatter.date(from: text)
-        }
         guard let effective = parse(alert.effectiveTime), let expires = parse(alert.expireTime),
           let url = alert.detailsUrl ?? collection.detailsUrl else { return nil }
         let warning = LocalWeatherAlert(id: alert.id ?? url.absoluteString,

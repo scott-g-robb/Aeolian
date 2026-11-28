@@ -77,11 +77,21 @@ final class DockShelfCapture {
     }
   }
 
+  func pause() {
+    if task != nil {
+      generation += 1
+      task?.cancel()
+      task = nil
+      isCapturing = false
+    }
+    lastAttempt = -100
+  }
+
   func stop() {
     guard task != nil || frame != nil else { return }
-    generation += 1; task?.cancel(); task = nil; frame = nil; isCapturing = false
+    pause()
+    frame = nil
     stability.clear()
-    lastAttempt = -100
   }
 
   static func measure(displayID: CGDirectDisplayID) async throws -> CGRect? {

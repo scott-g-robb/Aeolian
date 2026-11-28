@@ -214,6 +214,7 @@ mod tests {
     fn cursor_layout() {
         assert_eq!(core::mem::size_of::<Release>(), 24);
         assert_eq!(core::mem::size_of::<Cursor>(), 64);
-        assert_eq!(core::mem::size_of::<Result>(), 24);
+        assert_eq!(core::mem::size_of::<Result>(), 32);
+        assert_eq!(core::mem::offset_of!(Result, contact_depth), 24);
     }
 }

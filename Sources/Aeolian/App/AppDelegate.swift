@@ -44,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var fogBloomItem: NSMenuItem!
   private var heatRefractionItem: NSMenuItem!
   private var celebrationFireworksItem: NSMenuItem?
+  private var environmentModeItems: [NSMenuItem] = []
+  private var wallpaperDepthItem: NSMenuItem?
   private let updater: AppUpdater
   private let updateBadge = UpdateBadgeView(frame: .zero)
   private var updateItem: NSMenuItem!
@@ -65,6 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private let power = PowerMonitor()
   private let sound = EffectAudio()
   private var minimizeMouseMonitor:Any?
+  private var spaceGestureMonitor: Any?
+  private var spaceGesture = HorizontalSpaceGesture()
   private let weather: LiveWeather
 
   override convenience init() { self.init(weather: LiveWeather()) }
@@ -88,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let celebration = Preferences.celebrationFireworks
           ? FireworkCalendar.active(at: now, countryCode: reading.celebrationCountry, timeZone: reading.celebrationTimeZone,
               birthday: Preferences.fireworkBirthday) : nil
-        return WeatherScene(weather: reading, date: now, celebration: celebration)
+        return WeatherScene(weather: reading, date: now, celebration: celebration, mode: Preferences.environmentMode)
       } ?? WeatherScene(primary: .none)
     }
     return Preferences.manualScene
@@ -241,7 +245,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         symbol: "location", action: location == .notDetermined ? "Allow" : "Settings…",
         granted: location == .authorized || location == .authorizedAlways),
       SetupPermission(kind: .screen, title: "Screenshot Access",
-        detail: "Cached screenshots for water reflections, fog glow, heat refraction and Dock accumulation. macOS manages this in Screen & System Audio Recording. No video or audio is recorded.",
+        detail: "Occasional images for native wallpaper depth, reflections, fog glow, heat and Dock accumulation. This access is optional and managed in macOS Settings.",
         symbol: "rectangle.on.rectangle", action: "Allow", granted: ScreenshotAccess.shared.isGranted),
       SetupPermission(kind: .login, title: "Open at Login · Optional",
         detail: "A little atmosphere, ready whenever you sign in.", symbol: "arrow.right.circle",
@@ -417,6 +421,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     waterReflectionMenuItem.submenu = reflections
     reflections.delegate = self
     settings.addItem(.separator())
+    let environmentModes = NSMenu(title: "Environment Mode")
+    for mode in EnvironmentMode.allCases {
+      let item = add(mode.title, #selector(chooseEnvironmentMode(_:)), to: environmentModes)
+      item.representedObject = mode.rawValue
+      item.toolTip = mode == .realistic ? "Follow local conditions with occasional natural events."
+        : "Follow local conditions with richer atmosphere and more frequent natural events."
+      if #available(macOS 14.4, *) { item.subtitle = item.toolTip }
+      environmentModeItems.append(item)
+    }
+    settings.addItem(withTitle: "Environment Mode", action: nil, keyEquivalent: "").submenu = environmentModes
+    wallpaperDepthItem = add("Wallpaper depth", #selector(toggleWallpaperDepth), to: settings)
+    wallpaperDepthItem?.toolTip = "Let effects pass in front of and behind features in your wallpaper."
     celebrationFireworksItem = add("Celebration Fireworks", #selector(toggleCelebrationFireworks), to: settings)
     celebrationFireworksItem?.toolTip = "Show fireworks during short local celebration windows in Live Weather. Manual Fireworks is always available."
     behindWindowsItem = add("Always Behind Windows", #selector(toggleBehindWindows), to: settings)
@@ -556,7 +572,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func updateWeatherControls() {
+    wallpaperDepthItem?.state = Preferences.wallpaperDepthEnabled ? .on : .off
     celebrationFireworksItem?.state = Preferences.celebrationFireworks ? .on : .off
+    for item in environmentModeItems {
+      item.state = item.representedObject as? String == Preferences.environmentMode.rawValue ? .on : .off
+    }
     snowfallSlider.automatic = setupPending || Preferences.liveWeather
     snowfallSlider.awaitingWeather = !setupPending && Preferences.liveWeather && weather.current == nil
     snowfallSlider.snowfall = effectiveIntensity
@@ -752,6 +772,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     Preferences.celebrationFireworks.toggle()
     weather.rescheduleCelebrations()
     applyWeather()
+  }
+
+  @objc private func chooseEnvironmentMode(_ sender: NSMenuItem) {
+    guard let raw = sender.representedObject as? String, let mode = EnvironmentMode(rawValue: raw) else { return }
+    Preferences.environmentMode = mode
+    applyWeather()
+  }
+
+  @objc private func toggleWallpaperDepth() {
+    Preferences.wallpaperDepthEnabled.toggle()
+    wallpaperDepthItem?.state = Preferences.wallpaperDepthEnabled ? .on : .off
   }
 
   private func applyWeather() {
@@ -955,9 +986,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     minimizeMouseMonitor=NSEvent.addGlobalMonitorForEvents(matching:.leftMouseDown) { [weak self] _ in
       let now=CACurrentMediaTime();self?.screens.forEach{$0.noteMinimizeMouseDown(now:now)}
     }
+    spaceGestureMonitor = NSEvent.addGlobalMonitorForEvents(matching: .gesture) { [weak self] event in
+      guard let self else { return }
+      let touches = event.touches(matching: .touching, in: nil)
+      let count = NSEvent.pressedMouseButtons == 0 ? touches.count : 0
+      let centre: CGPoint?
+      if count >= 3 {
+        let sum = touches.reduce(CGPoint.zero) { point, touch in
+          CGPoint(x: point.x + touch.normalizedPosition.x, y: point.y + touch.normalizedPosition.y)
+        }
+        centre = CGPoint(x: sum.x / CGFloat(count), y: sum.y / CGFloat(count))
+      } else { centre = nil }
+      guard spaceGesture.showsSwipe(centre: centre, fingers: count) else { return }
+      let pointer = NSEvent.mouseLocation
+      screens.first(where: { $0.screen.frame.contains(pointer) })?.noteHorizontalSpaceGesture()
+    }
     observe(.default,.aeolianAudioChanged,updatesActivity:false) {
       let title=Preferences.audioMuted ? "Unmute Audio":"Mute Audio"
       if let item=$0.statusMenu?.items.first(where:{$0.action == #selector(AppDelegate.toggleAudio)}),item.title != title {item.title=title}
+    }
+    observe(.default, .aeolianWallpaperDepthChanged, updatesActivity: false) {
+      let enabled = Preferences.wallpaperDepthEnabled
+      $0.wallpaperDepthItem?.state = enabled ? .on : .off
+      $0.screens.forEach { $0.setWallpaperDepthEnabled(enabled) }
+      $0.refreshCustomMenu()
+    }
+    observe(.default, NSColor.systemColorsDidChangeNotification, updatesActivity: false) { _ in
+      AeolianAppearance.shared.apply()
     }
     observe(.default, .aeolianBirthdayChanged) {
       $0.weather.rescheduleCelebrations(); $0.applyWeather()
@@ -983,6 +1038,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     observe(distributed, Notification.Name("com.apple.screenIsUnlocked")) {
       $0.screenLocked = false
     }
+    observe(distributed, Notification.Name("com.apple.screensaver.didstop"), updatesActivity: false) {
+      $0.screens.forEach { $0.wallpaperChanged(after: 0.45) }
+    }
     observers.append(
       NotificationCenter.default.addObserver(
         forName: WindowChanges.notification, object: nil, queue: .main
@@ -997,6 +1055,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     observe(workspace, NSWorkspace.didActivateApplicationNotification) {
       $0.screens.forEach { $0.watchWindows() }
     }
+    observers.append(workspace.addObserver(forName: NSWorkspace.didDeactivateApplicationNotification,
+      object: nil, queue: .main) { [weak self] notification in
+      let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+      if application?.bundleIdentifier == "com.apple.systempreferences" {
+        self?.screens.forEach { $0.wallpaperChanged() }
+      }
+    })
     observe(workspace, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) {
       $0.screens.forEach { $0.accessibilityChanged() }
     }
@@ -1019,6 +1084,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private func updateActivity() {
     let awake = !setupPending && !screensAsleep && !screenLocked && !sessionInactive
+    screens.forEach { $0.occlusionChanged() }
     let visible = screens.contains { !$0.givesWay }
     sound.setScene(scene,intensity:effectiveIntensity)
     sound.setActive(awake && visible)
@@ -1031,9 +1097,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       prepareReflectionsIfNeeded()
     }
     for snow in screens {
-      snow.occlusionChanged()
       let plan = DisplayActivity(
-        awake: awake, fullScreen: snow.covered,
+        awake: awake, fullScreen: snow.presentationSuspended,
         visible: snow.hasVisibleLayer, fading: snow.fading)
       snow.setActive(plan.renders, asleep: !awake)
     }
@@ -1059,6 +1124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func applicationWillTerminate(_ notification: Notification) {
     if let minimizeMouseMonitor {NSEvent.removeMonitor(minimizeMouseMonitor);self.minimizeMouseMonitor=nil}
+    if let spaceGestureMonitor { NSEvent.removeMonitor(spaceGestureMonitor); self.spaceGestureMonitor = nil }
     sound.stop()
     weather.stop()
     updater.stop()

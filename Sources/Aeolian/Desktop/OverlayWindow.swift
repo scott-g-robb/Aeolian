@@ -8,13 +8,20 @@ final class OverlayWindow: NSWindow {
 
   private let frontLevel: NSWindow.Level
   private let fixedSpace: Bool
+  private(set) var isPinnedAcrossSpaces = false
 
   var behindWindows = false {
     didSet { updateLevel() }
   }
+  var behindFullScreenWindow = false {
+    didSet { updateLevel() }
+  }
 
   private func updateLevel() {
-    let next = behindWindows ? Self.desktopLevel : frontLevel
+    var next = behindWindows ? Self.desktopLevel : frontLevel
+    if behindFullScreenWindow && next.rawValue >= NSWindow.Level.normal.rawValue {
+      next = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
+    }
     if level != next { level = next }
   }
 
@@ -50,7 +57,7 @@ final class OverlayWindow: NSWindow {
 
   /// Keeps the overlay out of the user's Spaces, so a switch between them doesn't carry it off with their windows.
   func holdInPlace() {
-    if fixedSpace { FixedSpace.hold(self) }
+    if fixedSpace { isPinnedAcrossSpaces = FixedSpace.hold(self) }
   }
 
   override var canBecomeKey: Bool { false }
@@ -66,7 +73,7 @@ final class OverlayWindow: NSWindow {
 /// menu bar do: windows held in it don't slide off with the desktop. Through private SkyLight calls; without them the
 /// overlays stay on every Space as before, and slide with them.
 #if APP_STORE
-enum FixedSpace { static func hold(_ window: NSWindow) {} }
+enum FixedSpace { static func hold(_ window: NSWindow) -> Bool { false } }
 #else
 enum FixedSpace {
   private typealias Create = @convention(c) (Int32, Int32, CFDictionary?) -> UInt64
@@ -90,12 +97,12 @@ enum FixedSpace {
     return space
   }()
 
-  static func hold(_ window: NSWindow) {
+  static func hold(_ window: NSWindow) -> Bool {
     guard let connection = SkyLight.connection, let space, let claim, window.windowNumber > 0 else {
-      return
+      return false
     }
     // 7 takes it off every other Space: the current one, the others and the user's.
-    _ = claim(connection, space, [NSNumber(value: window.windowNumber)] as CFArray, 7)
+    return claim(connection, space, [NSNumber(value: window.windowNumber)] as CFArray, 7) == 0
   }
 }
 

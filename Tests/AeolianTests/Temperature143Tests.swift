@@ -48,19 +48,26 @@ final class Temperature143Tests: XCTestCase {
     let request = try XCTUnwrap(WeatherAPI.url(latitude: 51.5, longitude: -0.1))
     let query = try XCTUnwrap(URLComponents(url: request, resolvingAgainstBaseURL: false)?.queryItems)
     XCTAssertEqual(query.first { $0.name == "timezone" }?.value, "auto")
-    XCTAssertEqual(query.first { $0.name == "daily" }?.value, "temperature_2m_max,temperature_2m_min")
+    XCTAssertEqual(query.first { $0.name == "daily" }?.value, "temperature_2m_max,temperature_2m_min,sunrise,sunset")
     #endif
     let current: [String:Any] = ["time":now.timeIntervalSince1970,"weather_code":1,
       "temperature_2m":10,"apparent_temperature":9,"wind_speed_10m":4,
       "wind_direction_10m":270,"precipitation":0,"is_day":1]
     let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
     for forecast in [true,false] {
-      var payload: [String:Any] = ["current":current]
-      if forecast {payload["daily"]=["temperature_2m_max":[14],"temperature_2m_min":[6]]}
+      var payload: [String:Any] = ["current":current,"timezone":"Europe/London"]
+      let sunrise = 1_819_674_000.0, sunset = 1_819_721_000.0
+      if forecast {
+        payload["daily"] = ["temperature_2m_max":[14],"temperature_2m_min":[6],
+          "sunrise":[sunrise],"sunset":[sunset]]
+      }
       let w = try WeatherAPI.decode(JSONSerialization.data(withJSONObject: payload), response: response, at: now)
       XCTAssertEqual(w.highTemperature, forecast ? 14 : nil)
       XCTAssertEqual(w.lowTemperature, forecast ? 6 : nil)
       XCTAssertEqual(w.apparentTemperature, 9)
+      XCTAssertEqual(w.sunrise?.timeIntervalSince1970, forecast ? sunrise : nil)
+      XCTAssertEqual(w.sunset?.timeIntervalSince1970, forecast ? sunset : nil)
+      XCTAssertEqual(w.timeZoneIdentifier, "Europe/London")
     }
   }
   func testPersonalAppleForecastUsesTheSameCelsiusDailyFields() throws {
@@ -70,9 +77,12 @@ final class Temperature143Tests: XCTestCase {
       "temperature":10,"temperatureApparent":9,"windSpeed":4,
       "metadata":["attributionURL":"https://developer.apple.com/weatherkit/data-source-attribution/"]]
     let payload: [String:Any] = ["currentWeather":current,
-      "forecastDaily":["days":[["temperatureMax":14,"temperatureMin":6]]]]
+      "forecastDaily":["days":[["temperatureMax":14,"temperatureMin":6,
+        "sunrise":"2027-06-02T04:01:00Z","sunset":"2027-06-02T20:09:00Z"]]]]
     let w = try AppleWeatherREST.decode(JSONSerialization.data(withJSONObject: payload), at:now).snapshot
     XCTAssertEqual(w.highTemperature,14);XCTAssertEqual(w.lowTemperature,6)
+    XCTAssertEqual(w.sunrise, ISO8601DateFormatter().date(from: "2027-06-02T04:01:00Z"))
+    XCTAssertEqual(w.sunset, ISO8601DateFormatter().date(from: "2027-06-02T20:09:00Z"))
   }
   @MainActor func testMenuStyleSettingsPersistAndSimpleIsTheDefault() throws {
     _ = NSApplication.shared

@@ -53,15 +53,208 @@ final class DockAndSunlight151Tests: XCTestCase {
       fullScreen = true; overlay.watchWindows()
       RunLoop.main.run(until: Date().addingTimeInterval(1.05))
       XCTAssertTrue(overlay.covered, "\(effect)"); XCTAssertTrue(overlay.givesWay)
-      XCTAssertEqual(overlay.window.alphaValue, 0)
-      XCTAssertEqual(overlay.dock.window.alphaValue, 0, "Settled material must disappear too")
-      XCTAssertEqual(overlay.backgroundFog.window.alphaValue, 0)
+      XCTAssertEqual(overlay.desktopFrame, .hidden)
+      for window in [overlay.window, overlay.dock.window, overlay.backgroundFog.window] {
+        XCTAssertEqual(window.alphaValue, 1)
+        XCTAssertLessThan(window.level.rawValue, NSWindow.Level.normal.rawValue)
+      }
       fullScreen = false; overlay.watchWindows()
       RunLoop.main.run(until: Date().addingTimeInterval(0.4))
       XCTAssertFalse(overlay.covered, "\(effect)")
+      XCTAssertFalse(overlay.window.behindFullScreenWindow)
       XCTAssertEqual(overlay.window.alphaValue, 1); XCTAssertEqual(overlay.dock.window.alphaValue, 1)
       XCTAssertEqual(overlay.backgroundFog.window.alphaValue, 1)
     }
+  }
+
+  @MainActor func testSpaceSwipeKeepsTheLastFrameAndRevealsOnceOnReturn() throws {
+    _ = NSApplication.shared
+    let screen = try XCTUnwrap(NSScreen.main)
+    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
+    var offset: CGFloat? = nil
+    var geometrySamples = 0
+    let tracker = WindowTracker(windowList: { _ in
+      geometrySamples += 1
+      guard let offset else { return [] as CFArray }
+      let inset = max(0, screen.safeAreaInsets.top)
+      let y = primaryHeight - screen.frame.maxY + inset
+      let frame = CGRect(x: screen.frame.minX + offset, y: y, width: screen.frame.width,
+        height: screen.frame.height - inset)
+      return [[kCGWindowNumber as String: UInt32(79), kCGWindowOwnerPID as String: 99999,
+        kCGWindowOwnerName as String: "Browser", kCGWindowLayer as String: 0,
+        kCGWindowAlpha as String: 1, kCGWindowIsOnscreen as String: true,
+        kCGWindowBounds as String: frame.dictionaryRepresentation]] as CFArray
+    })
+    let overlay = try XCTUnwrap(ScreenSnow(screen: screen, device: device, tracker: tracker,
+      fullScreenSpaceShowing: { _ in false }, snowOnWindows: { true }))
+    defer { overlay.close() }
+    overlay.overFullScreen = false
+    overlay.setScene(WeatherScene(primary: .leaves))
+    overlay.setIntensity(.steady)
+    var visibilityChanges: [CGFloat] = []
+    overlay.activityChanged = { [unowned overlay] in
+      overlay.occlusionChanged()
+      let plan = DisplayActivity(awake: true, fullScreen: overlay.presentationSuspended,
+        visible: overlay.hasVisibleLayer, fading: overlay.fading)
+      overlay.setActive(plan.renders, asleep: false)
+      if visibilityChanges.last != overlay.window.alphaValue { visibilityChanges.append(overlay.window.alphaValue) }
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+    XCTAssertGreaterThan(overlay.frameCounts.presented, 0)
+
+    let beforeSwipe = overlay.frameCounts
+    overlay.noteHorizontalSpaceGesture()
+    XCTAssertTrue(overlay.presentationSuspended)
+    offset = screen.frame.width * 0.35
+    overlay.watchWindows()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.30))
+    guard case .slide(let outgoing) = overlay.desktopFrame else { return XCTFail("Expected clipped desktop") }
+    XCTAssertLessThan(outgoing.offset, 0)
+    XCTAssertEqual(outgoing.visible.width, screen.frame.width * 0.35, accuracy: 0.01)
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      XCTAssertGreaterThan(overlay.frameCounts.presented, beforeSwipe.presented, "Motion should ease into the pause")
+    }
+    let frozen = overlay.frameCounts
+    XCTAssertEqual(overlay.frameCounts.cleared, beforeSwipe.cleared)
+
+    offset = 0
+    overlay.watchWindows()
+    XCTAssertTrue(overlay.covered)
+    XCTAssertEqual(overlay.desktopFrame, .hidden)
+    XCTAssertTrue(overlay.retainsPresentationFrame)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.17))
+    let idleSamples = geometrySamples
+    RunLoop.main.run(until: Date().addingTimeInterval(0.60))
+    XCTAssertLessThanOrEqual(geometrySamples - idleSamples, 7)
+    XCTAssertEqual(overlay.frameCounts.presented, frozen.presented)
+    XCTAssertEqual(overlay.frameCounts.cleared, beforeSwipe.cleared)
+
+    overlay.noteHorizontalSpaceGesture()
+    offset = -screen.frame.width * 0.35
+    overlay.watchWindows()
+    guard case .slide(let incoming) = overlay.desktopFrame else { return XCTFail("Expected the retained frame during the return swipe") }
+    XCTAssertGreaterThan(incoming.offset, 0)
+    XCTAssertEqual(incoming.visible.width, screen.frame.width * 0.35, accuracy: 0.01)
+    let layer = try XCTUnwrap(overlay.window.contentView?.layer)
+    XCTAssertEqual(layer.affineTransform().tx, overlay.window.isPinnedAcrossSpaces ? incoming.offset : 0, accuracy: 0.01)
+    let clip = try XCTUnwrap((layer.mask as? CAShapeLayer)?.path)
+    XCTAssertEqual(clip.boundingBox.width, incoming.visible.width, accuracy: 0.01)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+    XCTAssertEqual(overlay.frameCounts.presented, frozen.presented)
+    offset = nil
+    overlay.spaceChanged()
+    XCTAssertTrue(overlay.presentationSuspended)
+    XCTAssertEqual(overlay.desktopFrame, .slide(incoming))
+    RunLoop.main.run(until: Date().addingTimeInterval(0.21))
+    XCTAssertFalse(overlay.covered)
+    XCTAssertFalse(overlay.presentationSuspended)
+    XCTAssertEqual(overlay.desktopFrame, .desktop)
+    XCTAssertGreaterThan(overlay.frameCounts.presented, frozen.presented)
+    XCTAssertEqual(overlay.frameCounts.cleared, beforeSwipe.cleared)
+    XCTAssertEqual(visibilityChanges, [1])
+  }
+
+  func testVideoExitRevealsCachedDesktopBeforeRestartingMotion() {
+    var presentation = DesktopPresentation()
+    presentation.update(now: 1, fullScreen: true, moving: false, showOverFullScreen: false, fullyCovered: true)
+    let video = CGRect(x: 0, y: 70, width: 710, height: 590)
+    presentation.update(now: 2, fullScreen: false, moving: true, showOverFullScreen: false, exitingWindows: [video])
+    XCTAssertEqual(presentation.frame, .uncovering([video]))
+    XCTAssertTrue(presentation.suspended)
+
+    let canvas = CALayer(), mask = WindowOcclusionMask()
+    mask.apply(to: canvas, bounds: CGRect(x: 0, y: 0, width: 1000, height: 700), excluding: [],
+      presentation: presentation.frame)
+    let clip = (canvas.mask as? CAShapeLayer)?.path
+    XCTAssertEqual(clip?.contains(CGPoint(x: 900, y: 300)), true)
+    XCTAssertEqual(clip?.contains(CGPoint(x: 400, y: 300)), false)
+    presentation.update(now: 2.09, fullScreen: false, moving: false, showOverFullScreen: false)
+    XCTAssertEqual(presentation.frame, .desktop)
+    XCTAssertFalse(presentation.suspended)
+  }
+
+  func testParticleMotionEasesIntoAndOutOfTheRetainedFrame() {
+    var motion = DesktopMotionRate()
+    motion.ease(to: 0, at: 1, over: 0.24)
+    XCTAssertEqual(motion.rate(at: 1), 1)
+    XCTAssertEqual(motion.rate(at: 1.12), 0.5, accuracy: 0.001)
+    XCTAssertLessThan(motion.rate(at: 1.20), 0.1)
+    XCTAssertEqual(motion.rate(at: 1.24), 0, accuracy: 0.001)
+    motion.ease(to: 1, at: 2, over: 0.28)
+    XCTAssertEqual(motion.rate(at: 2), 0)
+    XCTAssertEqual(motion.rate(at: 2.14), 0.5, accuracy: 0.001)
+    XCTAssertEqual(motion.rate(at: 2.28), 1, accuracy: 0.001)
+    motion.ease(to: 0, at: 3, over: 0.24)
+    let reversing = motion.rate(at: 3.06)
+    motion.ease(to: 1, at: 3.06, over: 0.28)
+    XCTAssertEqual(motion.rate(at: 3.06), reversing)
+  }
+
+  func testSwipeGeometryTracksTheDesktopAndRejectsTheGapBetweenFullscreenApps() throws {
+    let display = CGRect(x: -1200, y: 160, width: 1200, height: 800)
+    let app = display.offsetBy(dx: -680, dy: 0)
+    let desktop = display.offsetBy(dx: 584, dy: 0)
+    let single = FullScreenDetection.crossingWindows(display, windows: [app], safeAreaTop: 0)
+    let slide = try XCTUnwrap(FullScreenDetection.desktopSlide(in: display, crossing: single, desktopFrames: [desktop]))
+    XCTAssertEqual(slide.offset, 584)
+    XCTAssertEqual(slide.visible, CGRect(x: 584, y: 0, width: 616, height: 800))
+    let layer = CALayer(), mask = WindowOcclusionMask()
+    let bounds = CGRect(origin: .zero, size: display.size)
+    mask.apply(to: layer, bounds: bounds, excluding: [], presentation: .slide(slide))
+    XCTAssertTrue(layer.affineTransform().isIdentity, "AppKit already translates a native overlay")
+    XCTAssertEqual((layer.mask as? CAShapeLayer)?.path?.boundingBox, CGRect(x: 0, y: 0, width: 616, height: 800))
+    mask.apply(to: layer, bounds: bounds, excluding: [], presentation: .slide(slide), pinnedAcrossSpaces: true)
+    XCTAssertEqual(layer.affineTransform().tx, slide.offset)
+    XCTAssertEqual(FullScreenDetection.desktopSlide(in: display, crossing: [], desktopFrames: [desktop]), slide)
+    let second = FullScreenDetection.crossingWindows(display, windows: [app, desktop], safeAreaTop: 0)
+    XCTAssertNil(FullScreenDetection.desktopSlide(in: display, crossing: second, desktopFrames: []))
+
+    let almostCovered = display.offsetBy(dx: 60, dy: 0)
+    XCTAssertNil(FullScreenDetection.desktopSlide(in: display, crossing: [almostCovered], desktopFrames: []))
+
+    var presentation = DesktopPresentation()
+    presentation.update(now: 10, fullScreen: true, moving: false, showOverFullScreen: false, fullyCovered: true)
+    presentation.update(now: 10.01, fullScreen: false, moving: true, showOverFullScreen: false, crossingFullScreen: true)
+    XCTAssertEqual(presentation.frame, .hidden)
+    presentation.update(now: 10.02, fullScreen: false, moving: true, showOverFullScreen: false, crossingFullScreen: true, slide: slide)
+    XCTAssertEqual(presentation.frame, .slide(slide))
+    XCTAssertTrue(presentation.suspended)
+    presentation.update(now: 10.03, fullScreen: true, moving: true, showOverFullScreen: false, fullyCovered: true)
+    XCTAssertEqual(presentation.frame, .hidden, "A canceled return must immediately clip the frame again")
+  }
+
+  func testCanceledSwipePreservesVisibilityAndFullscreenGapsStayHidden() {
+    var presentation = DesktopPresentation()
+    presentation.hold(at: 10)
+    presentation.update(now: 10.02, fullScreen: true, moving: false, showOverFullScreen: false)
+    XCTAssertTrue(presentation.suspended, "An early fullscreen report must respect the gesture")
+    XCTAssertFalse(presentation.hidden)
+    presentation.update(now: 10.10, fullScreen: false, moving: false, showOverFullScreen: false)
+    XCTAssertFalse(presentation.suspended)
+    XCTAssertFalse(presentation.hidden)
+
+    presentation.update(now: 20, fullScreen: true, moving: false, showOverFullScreen: false)
+    XCTAssertTrue(presentation.hidden, "A fullscreen video with settled geometry can hide immediately")
+    presentation.update(now: 20.02, fullScreen: false, moving: true, showOverFullScreen: false)
+    presentation.update(now: 20.08, fullScreen: false, moving: false, showOverFullScreen: false)
+    XCTAssertTrue(presentation.hidden)
+    presentation.update(now: 20.11, fullScreen: true, moving: false, showOverFullScreen: false)
+    XCTAssertTrue(presentation.hidden)
+    presentation.update(now: 20.13, fullScreen: false, moving: true, showOverFullScreen: false)
+    presentation.update(now: 20.25, fullScreen: false, moving: false, showOverFullScreen: false)
+    XCTAssertFalse(presentation.hidden)
+    XCTAssertFalse(presentation.suspended)
+  }
+
+  func testHorizontalGestureRequiresThreeFingersAndRestartsAfterRelease() {
+    var gesture = HorizontalSpaceGesture()
+    XCTAssertFalse(gesture.showsSwipe(centre: CGPoint(x: 0.2, y: 0.2), fingers: 2))
+    XCTAssertFalse(gesture.showsSwipe(centre: CGPoint(x: 0.2, y: 0.2), fingers: 3))
+    XCTAssertFalse(gesture.showsSwipe(centre: CGPoint(x: 0.21, y: 0.31), fingers: 3))
+    XCTAssertTrue(gesture.showsSwipe(centre: CGPoint(x: 0.45, y: 0.24), fingers: 3))
+    XCTAssertFalse(gesture.showsSwipe(centre: nil, fingers: 0))
+    XCTAssertFalse(gesture.showsSwipe(centre: CGPoint(x: 0.9, y: 0.2), fingers: 3))
   }
 
   @MainActor func testTransparentCursorHelpersNeverCollectOrOccludeLeaves() throws {

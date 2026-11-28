@@ -7,11 +7,14 @@
 typedef struct {const float *l,*r;uint32_t count;float rate,gain,pan;} SHRainCommand;
 typedef struct {SHRainCommand sound;double at;float l,r;uint32_t active;} SHRainVoice;
 struct SHRainMixer {
-    _Atomic uint32_t write,read,ambientBits,softBits,duckBits,enabled,active,voiceCount;
+    _Atomic uint32_t write,read,ambientBits,windBits,softBits,duckBits,enabled,active,voiceCount;
     SHRainCommand queue[256];SHRainVoice voices[64];
     const float *textureL,*textureR;uint32_t textureCount,textureAt;
     const float *softL,*softR;uint32_t softCount;
     float ambient,flow,softness,duck;
+    float windGain, windLow, windSlow, windSide;
+    uint32_t windRandom;
+
 };
 SHRainMixer *sh_rain_create(void) {return calloc(1,sizeof(SHRainMixer));}
 void sh_rain_destroy(SHRainMixer *m) {free(m);}
@@ -26,6 +29,11 @@ void sh_rain_control(SHRainMixer *m,float ambient,uint32_t enabled) {
     uint32_t bits;ambient=fminf(.45f,fmaxf(0,ambient));memcpy(&bits,&ambient,4);
     atomic_store_explicit(&m->ambientBits,bits,memory_order_release);
     atomic_store_explicit(&m->enabled,enabled,memory_order_release);
+}
+void sh_rain_wind(SHRainMixer *m, float intensity) {
+    float target = fminf(1, fmaxf(0, intensity)) * 0.14f;
+    uint32_t bits; memcpy(&bits, &target, sizeof(bits));
+    atomic_store_explicit(&m->windBits, bits, memory_order_release);
 }
 uint32_t sh_rain_enqueue(SHRainMixer *m,const float *l,const float *r,uint32_t n,float rate,float gain,float pan) {
     uint32_t w=atomic_load_explicit(&m->write,memory_order_relaxed),read=atomic_load_explicit(&m->read,memory_order_acquire);
@@ -83,11 +91,29 @@ void sh_rain_render(SHRainMixer *m,float *l,float *r,uint32_t n) {
             l[i]*=1-m->duck;r[i]*=1-m->duck;
         }
     }
+    bits = atomic_load_explicit(&m->windBits, memory_order_acquire);
+    float wind; memcpy(&wind, &bits, sizeof(wind));
+    if (wind > 0 || m->windGain > .0001f) {
+        const float gainStep = 1 - expf(-1 / (44100.f * (wind > m->windGain ? .48f : 1.20f)));
+        for (uint32_t i = 0; i < n; i++) {
+            m->windRandom = m->windRandom * 1664525u + 1013904223u;
+            float noise = (float)(m->windRandom >> 8) / 8388608.f - 1;
+            m->windLow += (noise - m->windLow) * .053f;
+            m->windSlow += (m->windLow - m->windSlow) * .010f;
+            m->windSide += (noise - m->windSide) * .031f;
+            m->windGain += (wind - m->windGain) * gainStep;
+            float air = (m->windLow - m->windSlow) * m->windGain;
+            float stereo = (m->windLow - m->windSide) * m->windGain * .38f;
+            l[i] += air + stereo;
+            r[i] += air - stereo;
+        }
+    }
     atomic_store_explicit(&m->voiceCount,active,memory_order_release);
-    atomic_store_explicit(&m->active,(active && m->flow>.0001f)||m->ambient>.0001f,memory_order_release);
+    atomic_store_explicit(&m->active,(active && m->flow>.0001f)||m->ambient>.0001f||m->windGain>.0001f,memory_order_release);
 }
 void sh_rain_reset(SHRainMixer *m) {
     memset(m->voices,0,sizeof(m->voices));m->ambient=0;m->flow=0;m->textureAt=0;m->softness=0;m->duck=0;
+    m->windGain=0;m->windLow=0;m->windSlow=0;m->windSide=0;atomic_store(&m->windBits,0);
     atomic_store(&m->read,atomic_load(&m->write));atomic_store(&m->active,0);atomic_store(&m->voiceCount,0);
 }
 uint32_t sh_rain_active(SHRainMixer *m) {return atomic_load_explicit(&m->active,memory_order_acquire);}
@@ -97,6 +123,7 @@ _Static_assert(sizeof(SHStep) == 60, "Step ABI must match Rust");
 _Static_assert(sizeof(SHSurface) == 24, "Surface ABI must match Rust");
 _Static_assert(sizeof(SHImpact) == 36, "Impact ABI must match Rust");
 
+_Static_assert(sizeof(SHWaterCursorResult) == 32, "Water cursor result ABI must match Rust");
 _Static_assert(sizeof(SHWaterOutflow) == 16, "Water transport ABI must match Rust");
 typedef struct { float x, y; } SHFlowValue;
 extern SHFlowValue sh_sample_wind_value(const simd_float4 *, size_t, size_t, float, float, float, float);

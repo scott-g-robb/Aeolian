@@ -88,6 +88,8 @@ enum AppleWeather {
     snapshot.apparentTemperature = current.apparentTemperature.converted(to: .celsius).value
     snapshot.setDailyTemperatures(high: daily?.highTemperature.converted(to: .celsius).value,
       low: daily?.lowTemperature.converted(to: .celsius).value)
+    snapshot.sunrise = daily?.sun.sunrise
+    snapshot.sunset = daily?.sun.sunset
     snapshot.reportedCondition = current.condition.accessibilityDescription
     snapshot.preferredEffect = mapping.effect
     snapshot.precipitationUnit = "mm/h"

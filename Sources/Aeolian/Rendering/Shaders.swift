@@ -1,6 +1,7 @@
 let shaderSource = """
   #include <metal_stdlib>
   using namespace metal;
+  \(wallpaperDepthShader)
 
   struct Uniforms {
       float2 viewSize;
@@ -35,6 +36,7 @@ let shaderSource = """
       float flip;
       float turnSpeed;
       float flipSpeed;
+      float wallpaperDepth;
   };
 
   struct SpriteOut {
@@ -55,6 +57,8 @@ let shaderSource = """
       float turnSmear;
       float flipSmear;
       float samples;
+      float wallpaperDepth [[flat]];
+      float2 center [[flat]];
   };
 
 
@@ -332,6 +336,11 @@ let shaderSource = """
                                 const device Sprite *sprites [[buffer(0)]],
                                 constant Uniforms &u [[buffer(1)]]) {
       Sprite s = sprites[vid];
+      if (u.shake.w > 0.0 && s.wallpaperDepth < 1.0) {
+          s.size *= mix(1.0, mix(0.86, 1.05, s.wallpaperDepth), u.shake.w);
+          s.alpha *= mix(1.0, mix(0.75, 1.0, s.wallpaperDepth), u.shake.w);
+          s.soft = max(s.soft, u.shake.w * smoothstep(0.84, 1.0, s.wallpaperDepth) * 0.8);
+      }
       if (s.leaf != 0.0) {
           SpriteOut out;
           // About a 1/40 s exposure: at 30 frames a second a falling leaf smears most of the way to where the next
@@ -342,6 +351,8 @@ let shaderSource = """
           float extent = pixels * (u.autumn>4.5 && u.autumn<5.5 ? 1.85 : 1.0) + length(travel) * u.scale;
           out.position = float4((s.position - travel * 0.5 + u.shake.xy) / u.viewSize * 2.0 - 1.0, 0.0, 1.0);
           out.pointSize = extent;
+          out.wallpaperDepth = s.wallpaperDepth;
+          out.center = s.position - travel * 0.5 + u.shake.xy;
           out.reach = extent / pixels;
           out.streak = travel / max(s.size, 0.001);
           out.turnSmear = s.turnSpeed * exposure;
@@ -353,7 +364,7 @@ let shaderSource = """
           float maximumSamples = u.autumn>4.5 && u.autumn<5.5 ? 32.0 : 8.0;
           out.samples = clamp(ceil(motion / 1.2), 1.0, maximumSamples);
           out.alpha = s.alpha;
-          out.light = u.light.rgb;
+          out.light = mix(u.light.rgb, depthLight(u.light.rgb, s.wallpaperDepth), u.shake.w);
           out.leaf = s.leaf;
           out.turn = s.turn;
           out.flip = s.flip;
@@ -370,20 +381,22 @@ let shaderSource = """
       SpriteOut out;
       out.position = float4((s.position + u.shake.xy) / u.viewSize * 2.0 - 1.0, 0.0, 1.0);
       out.pointSize = extent;
+      out.wallpaperDepth = s.wallpaperDepth;
+      out.center = s.position + u.shake.xy;
       out.streak = streak / extent;
       out.radius = pixels / extent * 0.5;
       // A streak spreads the same flake over more pixels, so each is fainter.
       out.alpha = s.alpha * min(pixels / 2.0, 1.0) * pixels / max(pixels + length(streak) * 0.6, 0.001);
       out.soft = s.soft;
       out.tint = float4(s.tintRed, s.tintGreen, s.tintBlue, s.tintAmount);
-      out.light = u.light.rgb;
+      out.light = mix(u.light.rgb, depthLight(u.light.rgb, s.wallpaperDepth), u.shake.w);
       out.lump = s.lump;
       out.spin = s.lump > 0.0 ? u.time * (s.lump - 0.5) * 9.0 + s.lump * 40.0 : 0.0;
       out.leaf = 0.0;
       return out;
   }
 
-  fragment float4 spriteFragment(SpriteOut in [[stage_in]], float2 coord [[point_coord]], constant Uniforms &u [[buffer(1)]]) {
+  static float4 shadeSprite(SpriteOut in, float2 coord, constant Uniforms &u) {
       // Point coordinates run down the screen; velocities run up.
       float2 p = float2(coord.x - 0.5, 0.5 - coord.y);
       if (in.leaf != 0.0) {
@@ -421,6 +434,19 @@ let shaderSource = """
       float3 color = mix(core, rim, saturate(smoothstep(0.35, 1.0, r) * 0.65 + shading));
       color = mix(color, in.tint.rgb, in.tint.a) * in.light;
       return float4(color * a, a);
+  }
+
+  fragment float4 spriteFragment(SpriteOut in [[stage_in]], float2 coord [[point_coord]], constant Uniforms &u [[buffer(1)]]) {
+      return shadeSprite(in, coord, u);
+  }
+
+  fragment float4 depthSpriteFragment(SpriteOut in [[stage_in]], float2 coord [[point_coord]],
+      constant Uniforms &u [[buffer(1)]], constant float4 &mapping [[buffer(3)]],
+      texture2d<float> depth [[texture(1)]]) {
+      float2 world = in.center + float2(coord.x - 0.5, 0.5 - coord.y) * in.pointSize / u.scale;
+      float visibility = mix(1.0, wallpaperVisibility(depth, world, u.viewSize, mapping, in.wallpaperDepth, 0.045), u.shake.w);
+      if (visibility < 0.002) discard_fragment();
+      return shadeSprite(in, coord, u) * visibility;
   }
 
   struct PileOut {

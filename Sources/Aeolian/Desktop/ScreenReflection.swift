@@ -131,6 +131,24 @@ final class ScreenReflection {
     status="Wallpaper · Screenshots unavailable"
   }
   func prepare(into command: MTLCommandBuffer) { windowSnapshots?.encode(into:command) }
+
+  func pause() {
+    if let cleanWallpaperTask {
+      generation += 1
+      cleanWallpaperTask.cancel()
+      self.cleanWallpaperTask = nil
+      cleanWallpaperAt = -100
+    }
+    windowSnapshots?.pause()
+    removeMonitors()
+  }
+
+  func spaceChanged() {
+    wallpaperAt = -100
+    cleanWallpaperAt = -100
+    windowSnapshots?.refreshDesktop()
+  }
+
   func stop() {
     generation+=1;cleanWallpaperTask?.cancel();cleanWallpaperTask=nil;cleanWallpaper=nil;cleanWallpaperAt = -100
     windowSnapshots?.stop();removeMonitors();currentWindows.removeAll();bloomTexture=nil;refractionTexture=nil
@@ -149,24 +167,8 @@ final class ScreenReflection {
       guard let self else { return }
       defer { if generation == token { cleanWallpaperTask = nil } }
       do {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        guard generation == token, !Task.isCancelled,
-          let display = content.displays.first(where: { $0.displayID == self.displayID }) else { return }
-        let iconLevel = Int(CGWindowLevelForKey(.desktopIconWindow))
-        let excluded = content.windows.filter {
-          $0.windowLayer >= iconLevel || $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier
-            || $0.owningApplication?.bundleIdentifier == "dev.grobb.Atmos"
-        }
-        let config = SCStreamConfiguration()
-        config.width = 640; config.height = max(2, Int(640*size.height/max(1,size.width)))
-        config.pixelFormat = kCVPixelFormatType_32BGRA; config.capturesAudio = false; config.showsCursor = false
-        config.sourceRect = CGRect(origin: .zero, size: size)
-        config.destinationRect = CGRect(x: 0, y: 0, width: config.width, height: config.height)
-        config.preservesAspectRatio = false; config.scalesToFit = true; config.colorSpaceName = CGColorSpace.sRGB
-        let sample = try await SCScreenshotManager.captureSampleBuffer(
-          contentFilter: SCContentFilter(display: display, excludingWindows: excluded), configuration: config)
-        guard generation == token, !Task.isCancelled,
-          let buffer = CMSampleBufferGetImageBuffer(sample),
+        guard let buffer = try await Self.captureWallpaper(displayID: displayID, size: size),
+          generation == token, !Task.isCancelled,
           let surface = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() else { return }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
           width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer), mipmapped: false)
@@ -176,6 +178,26 @@ final class ScreenReflection {
         }
       } catch { /* Keep the last valid wallpaper; no retry loop or permission prompt. */ }
     }
+  }
+
+  /// Captures the wallpaper layer alone, excluding icons, applications and Aeolian.
+  static func captureWallpaper(displayID: CGDirectDisplayID, size: CGSize) async throws -> CVPixelBuffer? {
+    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+    guard !Task.isCancelled, let display = content.displays.first(where: { $0.displayID == displayID }) else { return nil }
+    let iconLevel = Int(CGWindowLevelForKey(.desktopIconWindow))
+    let excluded = content.windows.filter {
+      $0.windowLayer >= iconLevel || $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier
+        || $0.owningApplication?.bundleIdentifier == "dev.grobb.Atmos"
+    }
+    let config = SCStreamConfiguration()
+    config.width = 640; config.height = max(2, Int(640 * size.height / max(1, size.width)))
+    config.pixelFormat = kCVPixelFormatType_32BGRA; config.capturesAudio = false; config.showsCursor = false
+    config.sourceRect = CGRect(origin: .zero, size: size)
+    config.destinationRect = CGRect(x: 0, y: 0, width: config.width, height: config.height)
+    config.preservesAspectRatio = false; config.scalesToFit = true; config.colorSpaceName = CGColorSpace.sRGB
+    let sample = try await SCScreenshotManager.captureSampleBuffer(
+      contentFilter: SCContentFilter(display: display, excludingWindows: excluded), configuration: config)
+    return CMSampleBufferGetImageBuffer(sample)
   }
 
   private func updateWallpaper(_ screen: NSScreen) {

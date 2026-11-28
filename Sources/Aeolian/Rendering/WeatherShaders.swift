@@ -1,6 +1,7 @@
 let weatherShaderSource = """
   #include <metal_stdlib>
   using namespace metal;
+  \(wallpaperDepthShader)
   struct WeatherUniforms {
       float2 viewSize; float time; float opacity;
       float4 light; float4 surface; float4 details; float4 cursor; float4 screen; float4 atmosphere; float4 pointer; float4 reflectionRect; float4 viewport; float4 climate;
@@ -10,6 +11,7 @@ let weatherShaderSource = """
       float4 position [[position]]; float2 uv; float4 color;
       float seed; float kind [[flat]]; float2 world; float2 life; float style; float background [[flat]];float4 fluid;float4 neighbour;uint sampleIndex [[flat]];float2 flow [[flat]];
       float fireworkShimmer [[flat]];
+      float wallpaperDepth;
   };
   struct WaterOut { float4 position [[position]]; float2 world; };
   struct WaterRipple { float2 point; float age; float strength; };
@@ -85,9 +87,29 @@ let weatherShaderSource = """
       }
       return shape;
   }
+  static float weatherDepth(WeatherParticle p, float along) {
+      float seed = fract(abs(p.motion.z));
+      switch (int(p.motion.w)) {
+      case 2: return p.life.z > 0.5 ? 0.25 + seed * 0.31 : 0.79 + seed * 0.16;
+      case 7: return p.life.z > 0.5 ? 0.36 + seed * 0.16 : 0.92;
+      case 8: return 0.19;
+      case 11: return mix(p.life.z, p.life.w, along);
+      case 12: case 15: return 0.20 + seed * 0.16;
+      case 13: return mix(0.60 + seed * 0.38, 1.0, p.life.z);
+      case 14: return p.life.w > 0.5 ? 1.0 : 0.24 + seed * 0.42;
+      case 16: case 17: case 18: return 0.23;
+      case 5: case 6: case 9: case 10: return 1.0;
+      default: return 0.27 + seed * 0.73;
+      }
+  }
+
   vertex WeatherOut weatherVertex(uint id [[vertex_id]],uint instance [[instance_id]],
       constant WeatherParticle *particles [[buffer(0)]],constant WeatherUniforms &u [[buffer(1)]],constant float4 *covered [[buffer(2)]]) {
       WeatherParticle p=particles[instance]; float2 uv=float2(id&1,id>>1); float2 q=(uv-0.5)*p.rect.zw;
+      float depth = u.viewport.w > 0.0 ? weatherDepth(p, uv.y) : 1.0;
+      if (p.motion.w < 2.0 || p.motion.w == 3.0 || p.motion.w == 4.0 || p.motion.w == 13.0 || p.motion.w == 14.0) {
+          q *= mix(1.0, mix(0.77, 1.06, depth), u.viewport.w);
+      }
       bool streak=p.motion.w<0.5 || (p.motion.w>4.5 && p.motion.w<6.5) || (p.motion.w>7.5 && p.motion.w<8.5) || (p.motion.w>10.5 && p.motion.w<11.5) || (p.motion.w==18.0 && p.life.z<0.5);
       if(p.motion.w==13.0) {float a=p.life.w; q=float2(cos(a)*q.x-sin(a)*q.y,sin(a)*q.x+cos(a)*q.y);}
       if(streak) {float2 axis=normalize(p.motion.xy+float2(0,-0.001));q=float2(-axis.y,axis.x)*q.x+axis*q.y;}
@@ -137,6 +159,7 @@ let weatherShaderSource = """
               out.position=float4(2,2,0,1);break;
           }
       }
+      out.wallpaperDepth=depth;
       out.seed=p.motion.z;out.kind=p.motion.w;out.life=p.life.xy;out.style=p.life.w;out.background=p.life.z;return out;
   }
   static float4 shadeWeather(WeatherOut in, constant WeatherUniforms &u, constant float4 *blockers,
@@ -247,7 +270,8 @@ let weatherShaderSource = """
           return float4(rgb,a);
       }
       if(kind==13.0) {
-          float flap=0.25+0.75*abs(sin(u.time*(8.0+in.seed*3)+in.seed*39));
+          float flight=0.25+0.75*abs(sin(u.time*(8.0+in.seed*3)+in.seed*39));
+          float flap=mix(flight,0.33+0.12*sin(u.time*1.7+in.seed*16),saturate(in.background));
           float2 q=p;q.x/=flap;
           float upper=1.0-length((abs(q)-float2(0.42,0.22))*float2(2.0,2.5));
           float lower=1.0-length((abs(q)-float2(0.3,-0.38))*float2(2.7,3.5));
@@ -388,6 +412,31 @@ let weatherShaderSource = """
   fragment float4 canopyFragment(WeatherOut in [[stage_in]],constant WeatherUniforms &u [[buffer(1)]], constant float4 *blockers [[buffer(3)]],constant float4 *smoke [[buffer(4)]],constant float4 *windows [[buffer(5)]],texture2d<float> scene [[texture(0)]],constant float4 *liquid [[buffer(6)]]) {
       return shadeWeather(in,u,blockers,smoke,windows,scene,liquid,12.0);
   }
+  static float4 shadeDepthWeather(WeatherOut in, constant WeatherUniforms &u, constant float4 *blockers,
+      constant float4 *smoke, constant float4 *windows, texture2d<float> scene, constant float4 *liquid,
+      float4 mapping, texture2d<float> depth, float kind) {
+      float feather = kind == 2.0 || kind == 7.0 || kind == 8.0 || kind == 12.0 || kind == 15.0 ? 0.12 : 0.045;
+      float d = in.wallpaperDepth;
+      float visible = wallpaperVisibility(depth, in.world, u.screen.xy, mapping, d, feather);
+      float attenuation = mix(1.0, visible * mix(0.74, 1.0, d), u.viewport.w);
+      if (attenuation < 0.002) discard_fragment();
+      float4 ink = shadeWeather(in,u,blockers,smoke,windows,scene,liquid,kind);
+      return float4(depthLight(ink.rgb, mix(1.0, d, u.viewport.w)), ink.a) * attenuation;
+  }
+
+  fragment float4 depthWeatherFragment(WeatherOut in [[stage_in]],constant WeatherUniforms &u [[buffer(1)]],
+      constant float4 *blockers [[buffer(3)]],constant float4 *smoke [[buffer(4)]],constant float4 *windows [[buffer(5)]],
+      texture2d<float> scene [[texture(0)]],constant float4 *liquid [[buffer(6)]],constant float4 &mapping [[buffer(7)]],
+      texture2d<float> depth [[texture(1)]]) {
+      return shadeDepthWeather(in,u,blockers,smoke,windows,scene,liquid,mapping,depth,in.kind);
+  }
+
+  fragment float4 depthCanopyFragment(WeatherOut in [[stage_in]],constant WeatherUniforms &u [[buffer(1)]],
+      constant float4 *blockers [[buffer(3)]],constant float4 *smoke [[buffer(4)]],constant float4 *windows [[buffer(5)]],
+      texture2d<float> scene [[texture(0)]],constant float4 *liquid [[buffer(6)]],constant float4 &mapping [[buffer(7)]],
+      texture2d<float> depth [[texture(1)]]) {
+      return shadeDepthWeather(in,u,blockers,smoke,windows,scene,liquid,mapping,depth,12.0);
+  }
   vertex WaterOut waterVertex(uint id [[vertex_id]],constant WeatherUniforms &u [[buffer(1)]]) {
       float2 uv=float2(id&1,id>>1);WaterOut out;out.world=u.surface.xy+uv*u.surface.zw;
       out.position=float4((out.world-u.viewport.xy)/u.viewSize*2.0-1.0,0,1);return out;
@@ -450,6 +499,7 @@ let weatherShaderSource = """
           float4 mouse=pointerImage.sample(linearSample,pointerUV);
           reflected=mix(reflected,mouse.rgb,max(0.0,mouse.a)*0.82);
       }
+      reflected = mix(reflected, reflected + float3(0.31,0.34,0.39), saturate(u.light.w-1));
       float fresnel=0.08+0.65*pow(saturate(1.0-y/max(depth,0.01)),3.0);
       float meniscus=exp(-abs(depth-y)*2.5);float darkLine=exp(-abs(depth-y-0.9)*3.2);
       float3 color=mix(float3(0.12,0.21,0.28),reflected,0.90+fresnel*0.08);

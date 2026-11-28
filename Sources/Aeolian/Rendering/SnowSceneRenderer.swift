@@ -5,6 +5,9 @@ final class SnowSceneRenderer {
   let simulation: SnowSimulation
   private let device: MTLDevice
   private let queue: MTLCommandQueue
+  private let depthSpritePipeline: MTLRenderPipelineState?
+  var wallpaperDepth: WallpaperDepth.Binding?
+  var wallpaperBlend: Float = 0
   private let spritePipeline: MTLRenderPipelineState
   private let pilePipeline: MTLRenderPipelineState
   private let framesInFlight = 2
@@ -31,6 +34,7 @@ final class SnowSceneRenderer {
     self.simulation = simulation
     if let previous = reusing {
       spritePipeline = previous.spritePipeline
+      depthSpritePipeline = previous.depthSpritePipeline
       pilePipeline = previous.pilePipeline
     } else {
       let library = try device.makeLibrary(source: shaderSource, options: nil)
@@ -50,6 +54,7 @@ final class SnowSceneRenderer {
       }
 
       spritePipeline = try pipeline("spriteVertex", "spriteFragment")
+      depthSpritePipeline = try? pipeline("spriteVertex", "depthSpriteFragment")
       pilePipeline = try pipeline("pileVertex", "pileFragment")
     }
   }
@@ -105,7 +110,15 @@ final class SnowSceneRenderer {
     drawPiles(preparedPiles.filter { includeGround || !$0.isDock }, with: encoder, uniforms: uniforms, heights: heightBuffers[frameIndex])
     let start = includeGround ? 0 : simulation.groundSpriteCount
     if preparedSpriteCount > start {
-      encoder.setRenderPipelineState(spritePipeline)
+      if let wallpaperDepth, let depthSpritePipeline {
+        var mapping = wallpaperDepth.coordinates
+        uniforms.shake.w = wallpaperBlend
+        encoder.setRenderPipelineState(depthSpritePipeline)
+        encoder.setFragmentTexture(wallpaperDepth.texture, index: 1)
+        encoder.setFragmentBytes(&mapping, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
+      } else {
+        encoder.setRenderPipelineState(spritePipeline)
+      }
       encoder.setVertexBuffer(spriteBuffers[frameIndex], offset: 0, index: 0)
       encoder.setVertexBytes(&uniforms, length: uniformsLength, index: 1)
       encoder.setFragmentBytes(&uniforms, length: uniformsLength, index: 1)

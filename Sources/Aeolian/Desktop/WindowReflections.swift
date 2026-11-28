@@ -102,6 +102,7 @@ final class WindowReflections {
   private var renderedRevision: UInt64 = .max
   private var background: MTLTexture?
   private var desktop: Image?
+  private var desktopNeedsRefresh = false
   private var backgroundRetryAt: CFTimeInterval = 0
   private var renderedBackground: MTLTexture?
   private var target: MTLTexture?
@@ -206,7 +207,7 @@ final class WindowReflections {
     }.prefix(4)
     let needsBackground =
       includeDesktop && snapshotProvider == nil && now >= backgroundRetryAt
-      && (desktop == nil || now - (desktop?.at ?? 0) >= refreshInterval || desktop?.size != size)
+      && (desktopNeedsRefresh || desktop == nil || now - (desktop?.at ?? 0) >= refreshInterval || desktop?.size != size)
     guard !wanted.isEmpty || needsBackground else {
       nextCaptureAt = now + 0.05
       return
@@ -260,11 +261,16 @@ final class WindowReflections {
             {
               if let desktop { previousDesktop = (desktop, clock) }
               desktop = image
+              desktopNeedsRefresh = false
               captured += 1; captureCount += 1
             } else {
               backgroundRetryAt = now + 10
             }
-          } catch { backgroundRetryAt = now + 10; captureFailed?(error) }
+          } catch {
+            guard generation == token, !Task.isCancelled else { return }
+            backgroundRetryAt = now + 10
+            captureFailed?(error)
+          }
         }
         for request in requests {
           do {
@@ -319,7 +325,11 @@ final class WindowReflections {
         } else {
           failedCaptures += 1
         }
-      } catch { failedCaptures += 1; captureFailed?(error) }
+      } catch {
+        guard generation == token, !Task.isCancelled else { return }
+        failedCaptures += 1
+        captureFailed?(error)
+      }
       if generation == token {
         unavailable = false
         if failedCaptures >= 3 { nextCaptureAt = clock + min(30, Double(failedCaptures) * 2) }
@@ -401,12 +411,18 @@ final class WindowReflections {
     encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
   }
 
-  func stop() {
+  func refreshDesktop() { desktopNeedsRefresh = true }
+
+  func pause() {
     generation &+= 1
     pending = false
-    nextCaptureAt = 0
     captureTask?.cancel()
     captureTask = nil
+  }
+
+  func stop() {
+    pause()
+    nextCaptureAt = 0
     shareable = nil
     shareableAt = -10
     images.removeAll(); previousImages.removeAll(); previousDesktop = nil
@@ -420,6 +436,7 @@ final class WindowReflections {
     background = nil
     renderedBackground = nil
     desktop = nil
+    desktopNeedsRefresh = false
     backgroundRetryAt = 0
     renderedRevision = .max
     unavailable = false

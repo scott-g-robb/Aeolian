@@ -111,6 +111,8 @@ struct WeatherSnapshot: Decodable, Equatable {
   var precipitationUnit = "mm"
   var interval: Double? = nil
   var windGust: Double? = nil
+  var sunrise: Date? = nil
+  var sunset: Date? = nil
   /// Rounded, in-memory coordinate for seasonal timing; never persisted.
   var latitude: Double? = nil
   /// Existing reverse-geocoding context, held in memory for local celebrations.
@@ -256,11 +258,13 @@ struct WeatherSnapshot: Decodable, Equatable {
 }
 
 enum WeatherAPI {
-  struct Response: Decodable { let current: WeatherSnapshot }
+  struct Response: Decodable { let current: WeatherSnapshot; let timezone: String? }
   private struct DailyResponse: Decodable {
     struct Daily: Decodable {
       let temperature_2m_max: [Double?]
       let temperature_2m_min: [Double?]
+      let sunrise: [TimeInterval?]?
+      let sunset: [TimeInterval?]?
     }
     let daily: Daily
   }
@@ -273,10 +277,14 @@ enum WeatherAPI {
     else {
       throw URLError(.badServerResponse)
     }
-    var weather = try JSONDecoder().decode(Response.self, from: data).current
+    let reading = try JSONDecoder().decode(Response.self, from: data)
+    var weather = reading.current
+    weather.timeZoneIdentifier = reading.timezone
     if let daily = try? JSONDecoder().decode(DailyResponse.self, from: data).daily {
       weather.setDailyTemperatures(high: daily.temperature_2m_max.first ?? nil,
         low: daily.temperature_2m_min.first ?? nil)
+      weather.sunrise = daily.sunrise?.first.flatMap { $0 }.map(Date.init(timeIntervalSince1970:))
+      weather.sunset = daily.sunset?.first.flatMap { $0 }.map(Date.init(timeIntervalSince1970:))
     }
     guard weather.isUsable(at: date) else { throw URLError(.cannotParseResponse) }
     return weather
@@ -305,7 +313,7 @@ enum WeatherAPI {
       ),
       .init(name: "wind_speed_unit", value: "kmh"), .init(name: "timeformat", value: "unixtime"),
       .init(name: "forecast_days", value: "1"),
-      .init(name: "daily", value: "temperature_2m_max,temperature_2m_min"),
+      .init(name: "daily", value: "temperature_2m_max,temperature_2m_min,sunrise,sunset"),
       .init(name: "timezone", value: "auto"),
     ]
     return components.url
@@ -326,19 +334,23 @@ struct WeatherScene: Equatable {
   var stacked: WeatherEffect?
   var wildlife: WeatherEffect?
   var overlayStrength: Float = 1
+  var companionMaterials: [WeatherEffect: Float] = [:]
   var fog: Float = 0
   var fogIsVisibilityDriven = false
   var includesSky = true
   var celebration: FireworkCelebration? = nil
   var fireworks = false
   var fireworkMode:FireworkMode = .random
+  var environment: EnvironmentConditions?
 
   init(primary: WeatherEffect, stacked: WeatherEffect? = nil, wildlife: WeatherEffect? = nil) {
     self.primary = primary
     self.stacked = stacked
     self.wildlife = wildlife
   }
-  init(weather: WeatherSnapshot, date: Date = Date(), celebration: FireworkCelebration? = nil) {
+  init(weather: WeatherSnapshot, date: Date = Date(), celebration: FireworkCelebration? = nil,
+    mode: EnvironmentMode = .realistic) {
+    environment = EnvironmentConditions(mode: mode, observation: weather)
     self.celebration = celebration
     fireworkMode = .patterns
     primary = weather.effect
@@ -385,13 +397,19 @@ struct WeatherScene: Equatable {
     stacked = overlays.material
     wildlife = overlays.wildlife
     overlayStrength = overlays.strength
-    // Keep light haze layered with the observed weather, with only one nature accent.
+    if wildlife == .fireflies, environment?.supportsFireflies == false { wildlife = nil }
+    if mode == .realistic, let latitude = weather.latitude, let stacked,
+      !(22...70).contains(abs(latitude)), [.leaves, .cherryBlossoms, .mapleSeeds].contains(stacked) {
+      self.stacked = nil
+    }
+    // Dense haze limits the distance at which small wildlife and drift are visible.
     if fogIsVisibilityDriven {
       if fog > 0.25 || (fog > 0.06 && stacked != nil) { wildlife = nil }
       if fog > 0.5 { stacked = nil }
     }
     if warningEffects.contains(.mist) { wildlife = nil }
     if [.storm, .lightning, .snow, .sleet, .hail].contains(primary) { stacked = nil; wildlife = nil }
+    companionMaterials = SeasonalWeather.companionMaterials(weather: weather, date: date, selected: stacked)
   }
   var summary: String {
     var names = primary == .sunlight && !hasVisibleSunbeams ? []

@@ -377,5 +377,15 @@
   "Your atmospheres": "آپ کے ماحول",
   "Your own little world.": "آپ کی اپنی چھوٹی سی دنیا",
   "Your recording app chooses which audio to capture. Mute Aeolian here for a silent recording.": "آپ کی ریکارڈنگ اپلی کیشن منتخب کرتا ہے کہ کون سا آڈیو پکڑنے کے لئے. Mute Aeolian یہاں ایک خاموش ریکارڈنگ کے لئے.",
-  "macOS could not verify this update for opening. Your current Aeolian is unchanged. Please try again when a notarized release is available.": "macOS کھولنے کے لئے اس اپ ڈیٹ کی تصدیق نہیں کر سکتے ہیں. آپ کے موجودہ Aeolian ناممکن ہے. براہ مہربانی دوبارہ کوشش کریں جب ایک نوٹیفکیٹ ریلیز دستیاب ہے."
+  "macOS could not verify this update for opening. Your current Aeolian is unchanged. Please try again when a notarized release is available.": "macOS کھولنے کے لئے اس اپ ڈیٹ کی تصدیق نہیں کر سکتے ہیں. آپ کے موجودہ Aeolian ناممکن ہے. براہ مہربانی دوبارہ کوشش کریں جب ایک نوٹیفکیٹ ریلیز دستیاب ہے.",
+  "Environment Mode": "ماحولیاتی موڈ",
+  "Realistic": "حقیقت پسند",
+  "Immersive": "محویت بخش",
+  "Follow local conditions with occasional natural events.": "مقامی موسم کی پیروی کرتا ہے اور کبھی کبھار قدرتی مظاہر دکھاتا ہے۔",
+  "Follow local conditions with richer atmosphere and more frequent natural events.": "مقامی موسم کی پیروی کرتا ہے اور زیادہ بھرپور ماحول اور زیادہ بار قدرتی مظاہر دکھاتا ہے۔",
+  "Wallpaper depth": "وال پیپر کی گہرائی",
+  "Let effects pass in front of and behind features in your wallpaper.": "اثرات کو وال پیپر کی چیزوں کے آگے اور پیچھے سے گزرنے دیں۔",
+  "Match macOS accent": "macOS کا نمایاں رنگ استعمال کریں",
+  "Pick a colour from the screen": "اسکرین سے رنگ چنیں",
+  "Colour preview": "رنگ کا پیش منظر"
 }

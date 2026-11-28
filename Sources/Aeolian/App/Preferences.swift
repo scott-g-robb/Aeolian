@@ -113,6 +113,20 @@ enum Preferences {
     get { defaults.object(forKey: "celebrationFireworks") == nil || defaults.bool(forKey: "celebrationFireworks") }
     set { defaults.set(newValue, forKey: "celebrationFireworks") }
   }
+
+  static var wallpaperDepthEnabled: Bool {
+    get { defaults.object(forKey: "wallpaperDepthEnabled") == nil || defaults.bool(forKey: "wallpaperDepthEnabled") }
+    set {
+      guard newValue != wallpaperDepthEnabled else { return }
+      defaults.set(newValue, forKey: "wallpaperDepthEnabled")
+      NotificationCenter.default.post(name: .aeolianWallpaperDepthChanged, object: nil)
+    }
+  }
+
+  static var environmentMode: EnvironmentMode {
+    get { defaults.string(forKey: "environmentMode").flatMap(EnvironmentMode.init(rawValue:)) ?? .realistic }
+    set { defaults.set(newValue.rawValue, forKey: "environmentMode") }
+  }
   /// Optional month/day only. No birth year, identity, account access or sync.
   static var fireworkBirthday: FireworkBirthday? {
     get { FireworkBirthday(month: defaults.integer(forKey: "birthdayMonth"), day: defaults.integer(forKey: "birthdayDay")) }
@@ -307,4 +321,8 @@ extension Preferences {
       manualCloudCoverage = newValue.manualCloudCover.map { (Double($0) * 100).rounded() } ?? newValue.primary.defaultCloudCoverage
     }
   }
+}
+
+extension Notification.Name {
+  static let aeolianWallpaperDepthChanged = Notification.Name("Aeolian.wallpaperDepthChanged")
 }

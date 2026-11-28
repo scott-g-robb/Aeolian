@@ -1,4 +1,4 @@
-/// Full-screen suspension is event driven. A covered display gets neither animation frames nor window polling.
+/// Covered displays suspend rendering and surface simulation.
 struct DisplayActivity {
   let renders: Bool
   let pollsWindows: Bool

@@ -14,6 +14,7 @@ struct WindowUpdate {
   /// How fast the sliding Space carried its windows since the previous poll, in points a second, negative to
   /// the left; zero when it didn't.
   let slideVelocity: Float
+  var restoresDesktop = false
 }
 
 struct WindowSurface: Equatable {
@@ -130,6 +131,7 @@ final class WindowTracker {
   /// When a modifier of a window shortcut was last seen held.
   private var windowKeysAt: CFTimeInterval = -10
   private var slidingUntil: CFTimeInterval = -10
+  private var restoringUntil: CFTimeInterval = -10
   /// The largest window at the last poll, checked every frame until the next: a Space that starts sliding carries
   /// it off well before the next poll would see. A floating panel might stay on every Space; a window that big won't.
   private var watched: (id: CGWindowID, frame: CGRect)?
@@ -234,15 +236,15 @@ final class WindowTracker {
     // support: let visible material fall, rather than hiding and restoring it.
     var elsewhere =
       sliding && !exposing ? away.elsewhere.union(vanished.subtracting(away.parked)) : away.elsewhere
-    // The Dock stays behind as a full-screen app's Space slides in, and its snow falls.
-    if let dock = sinkingDock { elsewhere.remove(dock) }
+    if let dock = sinkingDock { elsewhere.insert(dock) }
     let shown =
       lead == 0
       ? surfaces : surfaces.map { $0.isDock || staying.contains($0.id) ? $0 : $0.shifted(by: lead) }
     let slideVelocity = shift.map { Float($0) / Float(max(interval, 1.0 / 120)) } ?? 0
     return WindowUpdate(
       surfaces: shown, interval: Float(min(interval, 0.25)), parked: away.parked,
-      elsewhere: elsewhere, sliding: sliding, slideVelocity: slideVelocity)
+      elsewhere: elsewhere, sliding: sliding, slideVelocity: slideVelocity,
+      restoresDesktop: now < restoringUntil && !eager)
   }
 
   /// How far each window carried by the sliding Space is from where it rests on its own Space: the window server keeps
@@ -477,26 +479,78 @@ final class WindowTracker {
     return shelf.offsetBy(dx: 0, dy: (screen.maxY - shelf.minY) * (1 - rise))
   }
 
-  /// How much of this display a full-screen app's Space covers, read from the window list alone, without a poll.
-  func readFullScreenShare(now: CFTimeInterval) -> CGFloat {
-    fullScreenShare(in: listedWindows(now: now))
+  private var presentationFrames: [CGWindowID: CGRect] = [:]
+  private var fullscreenWindows: Set<CGWindowID> = []
+
+  /// One public geometry sample covers both video full screen and an animation across the display.
+  func fullScreenGeometry(now: CFTimeInterval, observingMotion: Bool = false, trackingDesktop: Bool = false)
+    -> (fullScreen: Bool, moving: Bool, missionControl: Bool, crossing: Bool, slide: DesktopFrameSlide?, exitingWindows: [CGRect]) {
+    let list = listedWindows(now: now)
+    let missionControl = missionControlShows(in: list)
+    var current: [CGWindowID: CGRect] = [:]
+    for entry in list {
+      guard entry.layer == 0, entry.pid != ownPID, (entry.alpha ?? 0) > 0.98,
+        entry.onScreen != false, entry.owner != "Dock", entry.owner != "WindowManager",
+        let id = entry.id, let frame = entry.bounds, frame.intersects(screen) else { continue }
+      current[id] = frame
+    }
+    let previous = presentationFrames
+    presentationFrames = current
+    let frames = Array(current.values)
+    let fullScreen = !missionControl && FullScreenDetection.coversDisplay(screen, windows: frames, safeAreaTop: safeAreaTop)
+    if fullScreen {
+      fullscreenWindows = Set(current.filter {
+        $0.value.width >= screen.width * 0.45 && $0.value.height >= screen.height * 0.85
+      }.keys)
+    } else if !observingMotion {
+      fullscreenWindows.removeAll()
+    }
+    let crossing = missionControl ? [] : FullScreenDetection.crossingWindows(screen, windows: frames, safeAreaTop: safeAreaTop)
+    let readDesktop = !missionControl && !fullScreen && (crossing.count == 1 || (crossing.isEmpty && trackingDesktop))
+    let slide = readDesktop ? FullScreenDetection.desktopSlide(in: screen, crossing: crossing,
+      desktopFrames: desktopFrames(in: list)) : nil
+    let changed = observingMotion && !fullScreen && current != previous
+    let exiting = fullScreen ? [] : fullscreenWindows.sorted().compactMap { id -> CGRect? in
+      guard let frame = current[id]?.intersection(screen), !frame.isEmpty else { return nil }
+      return CGRect(x: frame.minX - screen.minX, y: screen.maxY - frame.maxY, width: frame.width, height: frame.height)
+    }
+    return (fullScreen, changed || !crossing.isEmpty || slide != nil, missionControl, !crossing.isEmpty, slide, exiting)
   }
 
-  /// Does not depend on private Space metadata or Screenshot Access permission.
-  func geometryShowsFullScreen(now: CFTimeInterval) -> Bool {
-    guard !missionControlShows(now: now) else { return false }
-    let frames = listedWindows(now: now).compactMap { entry -> CGRect? in
-      guard entry.layer == 0, entry.pid != ownPID, (entry.alpha ?? 0) > 0.98,
-        entry.onScreen != false, entry.owner != "Dock", entry.owner != "WindowManager"
-      else { return nil }
+  private func desktopFrames(in list: [ListedWindow]) -> [CGRect] {
+    let entries = suppliedWindowList != nil ? list : ListedWindow.all(in: CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID))
+    let icons = Int(CGWindowLevelForKey(.desktopIconWindow))
+    return entries.compactMap { entry in
+      guard let layer = entry.layer, layer <= icons, entry.onScreen != false, (entry.alpha ?? 0) > 0.98,
+        entry.owner == "Wallpaper" || entry.owner == "Finder" else { return nil }
       return entry.bounds
     }
-    return FullScreenDetection.coversDisplay(screen, windows: frames, safeAreaTop: safeAreaTop)
+  }
+
+  func geometryShowsFullScreen(now: CFTimeInterval) -> Bool { fullScreenGeometry(now: now).fullScreen }
+
+  /// Start tracking from the settled desktop. Intermediate swipe geometry never reaches physics.
+  func restoreDesktop(now: CFTimeInterval) -> WindowUpdate {
+    slidingUntil = -10
+    restoringUntil = now + 0.48
+    glide = Glide()
+    lead = 0
+    staying.removeAll()
+    lastQuery = now
+    lastChange = now
+    queryCount += 1
+    previous = query(now: now)
+    watched = windowFrames.max { $0.value.width * $0.value.height < $1.value.width * $1.value.height }
+      .map { ($0.key, $0.value) }
+    return WindowUpdate(surfaces: previous, interval: 0, parked: [], elsewhere: [],
+      sliding: false, slideVelocity: 0, restoresDesktop: true)
   }
 
   /// Whether Mission Control or App Exposé shows on this display.
-  func missionControlShows(now: CFTimeInterval) -> Bool {
-    listedWindows(now: now).contains { entry in
+  func missionControlShows(now: CFTimeInterval) -> Bool { missionControlShows(in: listedWindows(now: now)) }
+
+  private func missionControlShows(in list: [ListedWindow]) -> Bool {
+    list.contains { entry in
       guard entry.owner == "WindowManager", let layer = entry.layer, layer > 0,
         let bounds = entry.bounds
       else { return false }
@@ -531,36 +585,6 @@ final class WindowTracker {
       }
       return max(share, candidate.bounds.intersection(screen).width / screen.width)
     }
-  }
-
-  /// How much of this display desktops cover while a full-screen app's Space is current, from 0 to 1, read from the
-  /// window list alone: what the app's windows leave of it as they slide away, or what a desktop's windows show of
-  /// it as they slide in, whichever is more; nil with neither in sight. A desktop may have no windows, and an app's
-  /// window may stay put in the list as its Space slides.
-  func desktopShare(now: CFTimeInterval) -> CGFloat? {
-    guard let fullScreen = Spaces.fullScreen() else { return nil }
-    var apps: [UInt64: CGFloat] = [:]
-    var desktops: [UInt64: CGFloat] = [:]
-    let area = screen.width * (screen.height - menuBarHeight) * 0.9
-    for entry in listedWindows(now: now) {
-      guard entry.layer == 0, entry.pid != ownPID, let id = entry.id, let listed = entry.bounds
-      else { continue }
-      let large = listed.width * listed.height >= area
-      let inView = listed.intersects(screen)
-      guard large || inView, let spaces = Spaces.of(id), let space = spaces.first else { continue }
-      if !spaces.isDisjoint(with: fullScreen) {
-        guard large else { continue }
-        apps[space] = max(apps[space] ?? 0, listed.intersection(screen).width / screen.width)
-      } else if inView {
-        // The list shows the window sliding in with its Space; its frame on the Space stays put.
-        let shown =
-          SkyLight.bounds(of: id).map { max(0, 1 - abs(listed.minX - $0.minX) / screen.width) } ?? 1
-        desktops[space] = max(desktops[space] ?? 0, shown)
-      }
-    }
-    guard !apps.isEmpty || !desktops.isEmpty else { return nil }
-    let left = apps.isEmpty ? 0 : 1 - min(1, apps.values.reduce(0, +))
-    return max(left, min(1, desktops.values.reduce(0, +)))
   }
 
   /// Whether an app in full screen shows on this display, its window reaching down past the Dock: the Dock sinks away
@@ -681,7 +705,7 @@ final class WindowTracker {
       if shelf {
         if dockOut { continue }
         if fullScreenInView {
-          sinkingDock = id
+          sinkingDock = WindowSurface.dockID
           continue
         }
         // The Dock's window spans the screen; only its shelf along the bottom catches snow.

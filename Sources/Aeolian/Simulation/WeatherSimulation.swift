@@ -24,6 +24,64 @@ struct FireworkImpulse {
   }
 }
 
+/// Light follows the emitted stars, including the smaller inner rings and secondary breaks.
+private struct FireworkLighting {
+  private struct Tint {
+    let color: SIMD3<Float>
+    var energy: Float = 0
+    var motion = SIMD2<Float>.zero
+    var spread: Float = 0
+  }
+  private var tints: [Tint] = []
+
+  mutating func record(_ rgba: SIMD4<Float>, moving velocity: SIMD2<Float>, width: Float) {
+    let color = SIMD3(rgba.x, rgba.y, rgba.z)
+    let energy = rgba.w * sqrt(width)
+    let index: Int
+    if let existing = tints.firstIndex(where: { $0.color == color }) {
+      index = existing
+    } else {
+      index = tints.count
+      tints.append(Tint(color: color))
+    }
+    tints[index].energy += energy
+    tints[index].motion += velocity * energy
+    tints[index].spread += simd_length(velocity) * energy
+  }
+
+  var core: SIMD3<Float>? {
+    let total = tints.reduce(Float.zero) { $0 + $1.energy }
+    guard total > 0 else { return nil }
+    return tints.reduce(SIMD3<Float>.zero) { $0 + $1.color * ($1.energy / total) }
+  }
+
+  func lights(at point: SIMD2<Float>, radius: Float, strength: Float) -> [AtmosphereLight] {
+    let total = tints.reduce(Float.zero) { $0 + $1.energy }
+    guard total > 0 else { return [] }
+    return tints.map { tint in
+      let direction = tint.motion / tint.energy
+      let spread = min(radius, tint.spread / tint.energy)
+      return AtmosphereLight(point: point + direction * 0.46,
+        radius: radius * 0.68 + spread * 0.72,
+        strength: strength * pow(tint.energy / total, 0.72), color: tint.color)
+    }
+  }
+}
+
+struct LightningDepth {
+  let cloud: Float
+  let strike: Float
+
+  init(proximity: Float, touchesWindow: Bool) {
+    cloud = 0.16 + proximity * 0.61
+    strike = touchesWindow ? 1 : min(0.995, cloud + 0.08 + proximity * 0.21)
+  }
+
+  func at(_ progress: Float) -> Float {
+    cloud + (strike - cloud) * progress
+  }
+}
+
 typealias WaterRipple = SHWaterRipple
 
 final class WaterSurface {
@@ -412,6 +470,7 @@ final class WeatherSimulation {
   private var coreBlockers: [SIMD4<Float>] = []
   private(set) var water: [WaterSurface] = []
   private(set) var ownsWater = true
+  private var parkedWater: [CGWindowID: WaterSurface] = [:]
   private weak var waterOwner: WeatherSimulation?
   private(set) var banks: [MistBank] = []
   private(set) var decorations: [WeatherParticle] = []
@@ -425,6 +484,7 @@ final class WeatherSimulation {
   private(set) var fogAmount: Float = 0
   var scene = WeatherScene(primary: .rain)
   private(set) var dynamics: WeatherDynamics?
+  private(set) var layerStrength: Float = 1
   private(set) var sky = CloudSky()
   var skyCeiling: Float = .greatestFiniteMagnitude
   var airflow: WindField?
@@ -443,7 +503,7 @@ final class WeatherSimulation {
   func updateDynamics(dt: Float) {
     if let target = scene.dynamics {
       dynamics = dynamics?.approach(target, dt: dt) ?? target
-      wind = dynamics!.wind(at: elapsed)
+      wind = dynamics!.wind(at: elapsed) + environmentalWind
     } else {
       dynamics = nil
     }
@@ -471,6 +531,18 @@ final class WeatherSimulation {
   private(set) var lastFireworkStyle: FireworkStyle?
   private var firecrackerPops: [(at: Double, point: SIMD2<Float>, scale: Float)] = []
   private var fireworkImpulses: [FireworkImpulse] = []
+  private var burstLights: [AtmosphereLight] = []
+  func takeFireworkLights() -> [AtmosphereLight] {
+    let lights = burstLights
+    burstLights.removeAll(keepingCapacity: true)
+    return lights
+  }
+
+  private func registerFireworkLighting(_ lighting: FireworkLighting, at point: SIMD2<Float>,
+    radius: Float, strength: Float) {
+    guard !reducedMotion, burstLights.count < 16 else { return }
+    burstLights.append(contentsOf: lighting.lights(at: point, radius: radius, strength: strength))
+  }
   func takeFireworkImpulses() -> [FireworkImpulse] {
     let result=fireworkImpulses;fireworkImpulses.removeAll(keepingCapacity:true);return result
   }
@@ -503,6 +575,73 @@ final class WeatherSimulation {
   var manualWind = false
   var density: Float = 1
   var reducedMotion = false
+  var usesWallpaperDepth = false
+  var environmentalWind: Float = 0
+  var localEvaporation: Float?
+  private struct ButterflyRest {
+    var id: CGWindowID
+    var fraction: Float
+    var seed: Float
+    var until: Double
+  }
+  private var butterflyRest: ButterflyRest?
+
+  func flockEvent(rest: Bool, migration: Bool, intensity: Float) {
+    birds.request(rest: rest, migration: migration, intensity: intensity)
+  }
+
+  func restButterfly(event: EnvironmentEvent) {
+    guard let ledge = surfaces.first(where: {
+      !$0.isDock && $0.frame.width > 135 && $0.frame.maxY < CGFloat(size.y - 40)
+    }) else { return }
+    let fraction = 0.36 + event.seed * 0.43
+    let target = SIMD2(Float(ledge.frame.minX) + Float(ledge.frame.width) * fraction, Float(ledge.frame.maxY) + 4)
+    guard !ledge.blockers.contains(where: { $0.contains(CGPoint(x: CGFloat(target.x), y: CGFloat(target.y))) }) else { return }
+    let chosen = particles.filter { $0.motion.w == 13 }.min { a, b in
+      simd_distance(SIMD2(a.rect.x, a.rect.y), target) < simd_distance(SIMD2(b.rect.x, b.rect.y), target)
+    }
+    let seed: Float
+    if let chosen {
+      seed = chosen.motion.z
+    } else {
+      var butterfly = makeParticle(initial: false, mode: .butterflies)
+      butterfly.rect.x = target.x + (event.seed < 0.5 ? -95 : 95)
+      butterfly.rect.y = target.y + 78
+      seed = butterfly.motion.z
+      append(butterfly)
+    }
+    butterflyRest = ButterflyRest(id: ledge.id, fraction: fraction, seed: seed, until: elapsed + Double(event.duration))
+  }
+
+  private func guideButterfly(dt: Float, cursor: SIMD2<Float>) {
+    guard let rest = butterflyRest else { return }
+    guard let i = (0..<particleCount).first(where: { storage[$0].motion.w == 13 && storage[$0].motion.z == rest.seed })
+    else { butterflyRest = nil; return }
+    var p = storage[i]
+    let position = SIMD2(p.rect.x, p.rect.y)
+    if !retiring, elapsed < rest.until, simd_distance(cursor, position) > 46,
+      let ledge = surfaces.first(where: { $0.id == rest.id }) {
+      let target = SIMD2(Float(ledge.frame.minX) + Float(ledge.frame.width) * rest.fraction, Float(ledge.frame.maxY) + 4)
+      if !ledge.blockers.contains(where: { $0.contains(CGPoint(x: CGFloat(target.x), y: CGFloat(target.y))) }) {
+        let offset = target - position
+        let near = simd_length(offset) < 9
+        let speed = near ? (14 * dt) : min(1.7 * dt, 115 * dt / max(1, simd_length(offset)))
+        p.rect.x += offset.x * speed
+        p.rect.y += offset.y * speed
+        p.motion.x *= near ? 0.25 : 0.76
+        p.motion.y *= near ? 0.25 : 0.76
+        p.life.z += ((near ? 1 : 0) - p.life.z) * min(1, dt * 2.7)
+        if near { p.life.w += (0 - p.life.w) * min(1,dt*4) }
+        p.life.y = max(p.life.y, p.life.x + 2.2)
+        storage[i] = p
+        return
+      }
+    }
+    p.life.z = 0
+    p.motion.y += 32
+    storage[i] = p
+    butterflyRest = nil
+  }
   private var emitted: Float = 0
   private var previousCursor: SIMD2<Float>?
   private var clearingUntil: Double = -1
@@ -550,7 +689,8 @@ final class WeatherSimulation {
       $0.top > 0.01 || $0.detached > 0.001 || $0.outflow.left + $0.outflow.right > 0.02
     })
       && !banks.contains { $0.amount > 0.01 }
-      && (intensity == .off || !emitting || (effect == .none && scene.clouds == 0 && scene.sunlight == 0))
+      && (intensity == .off || !emitting || (effect == .birds && scene.environment != nil)
+        || (effect == .none && scene.clouds == 0 && scene.sunlight == 0))
   }
   var hasContent: Bool {
     !decorations.isEmpty || particleCount > 0 || (ownsWater && water.contains { $0.volume > 0.01 })
@@ -575,6 +715,8 @@ final class WeatherSimulation {
     water = outgoing.water
     ownsWater = true
     waterOwner = nil
+    parkedWater = outgoing.parkedWater
+    outgoing.parkedWater.removeAll()
     outgoing.ownsWater = false
     outgoing.waterOwner = self
     windowSeenAt = Dictionary(
@@ -610,6 +752,7 @@ final class WeatherSimulation {
     showShots.removeAll();show=FireworkShow()
     fireworkBag.removeAll(); firecrackerPops.removeAll(); lastFireworkStyle = nil
     fireworkImpulses.removeAll()
+    burstLights.removeAll()
     secondaryEmitted = 0
     particleCount = 0
     if effect.usesSnowSimulation { storage.removeAll() }
@@ -635,7 +778,7 @@ final class WeatherSimulation {
 
   func updateWindows(
     _ surfaces: [WindowSurface], onWindows: Bool = true, interval: Float = 0.1,
-    sliding: Bool = false, elsewhere: Set<CGWindowID> = []
+    sliding: Bool = false, elsewhere: Set<CGWindowID> = [], restoresDesktop: Bool = false
   ) {
     self.surfaces = surfaces
     self.onWindows = onWindows
@@ -644,7 +787,13 @@ final class WeatherSimulation {
       refreshCollisions()
       return
     }
-    let old = Dictionary(uniqueKeysWithValues: water.map { ($0.id, $0) })
+    var old = Dictionary(uniqueKeysWithValues: water.map { ($0.id, $0) })
+    for surface in surfaces where onWindows {
+      if let restored = parkedWater.removeValue(forKey: surface.id) {
+        old[surface.id] = restored
+        windowSeenAt[surface.id] = elapsed
+      }
+    }
     var next = [old[0] ?? WaterSurface(id: 0, origin: .zero, width: size.x)]
     // Ground water is drawn below the actual Dock, with no rectangular cutout.
     next[0].blockers = []
@@ -657,7 +806,7 @@ final class WeatherSimulation {
         SIMD4(Float($0.minX), Float($0.minY), Float($0.maxX), Float($0.maxY))
       }
       if let existing = old[surface.id], abs(existing.width - width) < 8 {
-        let physical = !sliding && elapsed - (windowSeenAt[surface.id] ?? elapsed) > 0.7
+        let physical = !restoresDesktop && !sliding && elapsed - (windowSeenAt[surface.id] ?? elapsed) > 0.7
         existing.move(to: origin, interval: interval, now: elapsed, physical: physical)
         existing.width = width
         existing.blockers = blockers
@@ -680,8 +829,13 @@ final class WeatherSimulation {
     if effect.hasWater {
       let kept = Set(next.map(\.id))
       for oldSurface in water
-      where oldSurface.id != 0 && !kept.contains(oldSurface.id) && oldSurface.volume > 1 {
-        if !sliding && !elsewhere.contains(oldSurface.id) {
+      where oldSurface.id != 0 && !kept.contains(oldSurface.id) {
+        if onWindows && (restoresDesktop || elsewhere.contains(oldSurface.id)) {
+          if oldSurface.volume > 0.005 {
+            parkedWater[oldSurface.id] = oldSurface
+            if parkedWater.count > 128, let stale = parkedWater.keys.first { parkedWater[stale] = nil }
+          }
+        } else if !sliding && oldSurface.volume > 1 {
           oldSurface.releaseAll()
           while let release = oldSurface.releases.first, particleCount < Self.capacity - 32 {
             appendLiquid(release)
@@ -691,6 +845,7 @@ final class WeatherSimulation {
         windowSeenAt[oldSurface.id] = nil
       }
     }
+    if !onWindows { parkedWater.removeAll(keepingCapacity: true) }
     water = next
     refreshCollisions()
     let oldBanks = Dictionary(uniqueKeysWithValues: banks.map { ($0.id, $0) })
@@ -798,7 +953,8 @@ final class WeatherSimulation {
     let dryLiveRain = effect.hasWater && scene.dynamics?.precipitationRate == 0
     let rainArea: Float = dryLiveRain ? 0 : effect.hasWater || effect == .hail
       ? max(measuredRainCoverage, sky.occupiedWidth / max(1, size.x)) : 1
-    let layerStrength: Float = scene.dynamics != nil && !effect.isStacked ? 1 : scene.strength
+    let targetStrength: Float = scene.dynamics != nil && !effect.isStacked ? 1 : scene.strength
+    layerStrength += (targetStrength - layerStrength) * (1 - exp(-dt / 2.5))
     let area = min(8, size.x * size.y / 1_000_000)
     let slow: Float = reducedMotion ? 0.55 : 1
     let rate: Float =
@@ -893,6 +1049,7 @@ final class WeatherSimulation {
       }
     }
     particleCount = result.count
+    if effect == .butterflies { guideButterfly(dt: dt, cursor: cursor) }
     if effect == .fireworks && emitting && !retiring && !clearing && multiplier > 0 {
       for rocket in fireworkBursts {
         let point = SIMD2(rocket.rect.x, rocket.rect.y)
@@ -996,9 +1153,9 @@ final class WeatherSimulation {
           if speed > 8 { addRipple(at: SIMD2(cursor.x,surface.origin.y), strength: min(3,speed/250)) }
         }
         surface.settleMotion(now: elapsed)
-        let drying = retiring ? Self.waterDryingDuration - Float(elapsed - retirementAt) : nil
+        let drying = retiring && localEvaporation == nil ? Self.waterDryingDuration - Float(elapsed - retirementAt) : nil
         surface.step(dt: dt, evaporates: retiring || evaporates || !accumulates,
-          clearing: clearing || !accumulates, decay: retirementRate * (dynamics?.evaporation ?? 1),
+          clearing: clearing || !accumulates, decay: (localEvaporation == nil ? retirementRate : 1) * (localEvaporation ?? dynamics?.evaporation ?? 1),
           driesWithin: drying)
         // Spend the available samples across this frame's releases, rather than
         // letting an early column fill the pool and delaying the rest for seconds.
@@ -1094,7 +1251,7 @@ final class WeatherSimulation {
       birds.step(
         dt: dt, size: size, surfaces: surfaces, wind: wind, airflow: airflow,
         cursor: SIMD2(interaction.x, interaction.y),
-        active: !retiring && !clearing && multiplier > 0, reducedMotion: reducedMotion)
+        active: !retiring && !clearing && multiplier > 0, reducedMotion: reducedMotion, scheduled: scene.environment != nil)
       decorations.append(contentsOf: birds.particles)
     }
     if effect == .mist || effect == .clouds {
@@ -1186,14 +1343,20 @@ final class WeatherSimulation {
       let start = SIMD2(
         min(size.x - 15, max(15, target.x + range(-180, 180))), size.y - range(35, 65))
       let segments = max(8, Int(simd_distance(start, target) / 24))
+      let depth = LightningDepth(proximity: unit(), touchesWindow: target.y > 4)
       var previous = start
       for i in 1...segments {
-        var end = start + (target - start) * (Float(i) / Float(segments))
+        let progress = Float(i) / Float(segments)
+        var end = start + (target - start) * progress
         if i != segments { end.x += range(-22, 22) }
-        addBolt(from: previous, to: end, width: range(5, 8), alpha: 1)
+        let startDepth = depth.at(Float(i - 1) / Float(segments))
+        let endDepth = depth.at(progress)
+        addBolt(from: previous, to: end, width: range(5, 8), alpha: 1,
+          depths: SIMD2(startDepth, endDepth))
         if i > 2 && i < segments - 2 && unit() < 0.22 {
           let branch = end + SIMD2(range(-65, 65), -range(15, 60))
-          addBolt(from: end, to: branch, width: 3, alpha: 0.55)
+          addBolt(from: end, to: branch, width: 3, alpha: 0.55,
+            depths: SIMD2(endDepth, depth.at(min(1, progress + 0.07))))
         }
         previous = end
       }
@@ -1207,13 +1370,14 @@ final class WeatherSimulation {
     decorations.append(contentsOf: bolts)
   }
 
-  private func addBolt(from a: SIMD2<Float>, to b: SIMD2<Float>, width: Float, alpha: Float) {
+  private func addBolt(from a: SIMD2<Float>, to b: SIMD2<Float>, width: Float, alpha: Float,
+    depths: SIMD2<Float>) {
     let delta = b - a
     bolts.append(
       WeatherParticle(
         rect: SIMD4((a.x + b.x) / 2, (a.y + b.y) / 2, width, simd_length(delta) + 2),
         motion: SIMD4(delta.x, delta.y, unit(), 11), color: SIMD4(0.79, 0.86, 1, alpha),
-        life: SIMD4(0, 0.3, 0, 0)))
+        life: SIMD4(0, 0.3, depths.x, depths.y)))
   }
 
   private func rebuildSurfaces() {
@@ -1345,16 +1509,13 @@ final class WeatherSimulation {
     let nominal = style == .willow ? 128 : style == .brocade ? 160 : style == .palm ? 96 : 144
     let count = max(16, Int(Float(reducedMotion ? 28 : nominal) * min(1.25, max(0.2, density))))
     let reach = min(270, max(65, min(size.x, size.y) * 0.29)) * scale * (reducedMotion ? 0.5 : 1)
+    if style == .firecrackers { firecracker(at: point, scale: scale); return }
     if fireworkImpulses.count < 16 {
-      fireworkImpulses.append(FireworkImpulse(point:point,radius:reach*1.35,speed:(reducedMotion ? 65:240)*scale))
+      fireworkImpulses.append(FireworkImpulse(point: point, radius: reach * 1.35, speed: (reducedMotion ? 65 : 240) * scale))
     }
     let phase = unit() * 2 * Float.pi
     let fronds = reducedMotion ? 5 : 8
-    if !reducedMotion && style != .firecrackers {
-      append(WeatherParticle(rect: SIMD4(point.x, point.y, reach * 0.32, reach * 0.32),
-        motion: SIMD4(0, 0, unit(), 18), color: SIMD4(color.x, color.y, color.z, 0.5),
-        life: SIMD4(0, 0.38, 3, 0)))
-    }
+    var lighting = FireworkLighting()
     for i in 0..<count {
       let depth = range(-1, 1)
       let projection = sqrt(max(0.025, 1-depth*depth))
@@ -1394,8 +1555,7 @@ final class WeatherSimulation {
         speed *= range(0.35, 0.8); trail = -2
         lifetime = range(reducedMotion ? 1.4 : 0.8, reducedMotion ? 2.3 : 1.7)
         tint = Self.fireworkColors[0]
-      case .firecrackers:
-        firecracker(at: point, scale: scale); return
+      case .firecrackers: continue
       case .dahlia:
         // Fewer, larger coloured stars burn slowly with a clear open centre.
         guard i < (reducedMotion ? 16:64) else { continue }
@@ -1410,32 +1570,46 @@ final class WeatherSimulation {
       var velocity = SIMD2(cos(angle), sin(angle)) * speed
       if style == .palm { velocity.y += reach * 0.24 }
       tint.w *= range(0.72, 1) * (0.88 + depth * 0.1)
-      spark(at: point, velocity: velocity, color: tint, width: width,
-        lifetime: reducedMotion && trail >= 0 ? max(3.4, lifetime) : lifetime, trail: trail)
+      if spark(at: point, velocity: velocity, color: tint, width: width,
+        lifetime: reducedMotion && trail >= 0 ? max(3.4, lifetime) : lifetime, trail: trail) {
+        lighting.record(tint, moving: velocity, width: width)
+      }
+    }
+    registerFireworkLighting(lighting, at: point, radius: reach * 1.64, strength: min(0.76, 0.64 * scale))
+    if !reducedMotion, let core = lighting.core {
+      append(WeatherParticle(rect: SIMD4(point.x, point.y, reach * 0.32, reach * 0.32),
+        motion: SIMD4(0, 0, unit(), 18), color: SIMD4(core, 0.5), life: SIMD4(0, 0.38, 3, 0)))
     }
   }
 
-  private func spark(at point: SIMD2<Float>, velocity: SIMD2<Float>, color: SIMD4<Float>,
-    width: Float, lifetime: Float, trail: Float) {
-    guard particleCount < 3072 else { return }
+  @discardableResult private func spark(at point: SIMD2<Float>, velocity: SIMD2<Float>, color: SIMD4<Float>,
+    width: Float, lifetime: Float, trail: Float) -> Bool {
+    guard particleCount < 3072 else { return false }
     append(WeatherParticle(rect: SIMD4(point.x, point.y, width, width),
       motion: SIMD4(velocity.x, velocity.y, unit(), 17), color: color,
       life: SIMD4(0, lifetime, trail, reducedMotion ? 1 : 0)))
+    return true
   }
 
   private func splitFirework(_ parent: WeatherParticle, at point: SIMD2<Float>) {
     soundEvent(EffectSoundEvent(kind:.crackle,strength:max(0.25,min(0.7,parent.rect.z/30)),pan:point.x/max(1,size.x)*2-1))
     let crossette = parent.life.z == -1
     let count = crossette ? 4 : reducedMotion ? 3 : 6
+    var lighting = FireworkLighting()
     let phase = unit() * 2 * Float.pi
     for i in 0..<count {
       let angle = phase + Float(i) * 2 * .pi / Float(count)
       let speed = range(crossette ? 65 : 28, crossette ? 100 : 64) * (reducedMotion ? 0.5 : 1)
       let velocity = SIMD2(cos(angle), sin(angle)) * speed + SIMD2(parent.motion.x, parent.motion.y) * 0.22
-      spark(at: point, velocity: velocity, color: crossette ? parent.color : Self.fireworkColors[i % 2 == 0 ? 0 : 7],
-        width: range(14, 20), lifetime: crossette ? 2.2 : reducedMotion ? 1.5 : range(0.55, 1.0),
-        trail: crossette ? 1 : 0)
+      let color = crossette ? parent.color : Self.fireworkColors[i % 2 == 0 ? 0 : 7]
+      let width = range(14, 20)
+      if spark(at: point, velocity: velocity, color: color,
+        width: width, lifetime: crossette ? 2.2 : reducedMotion ? 1.5 : range(0.55, 1.0),
+        trail: crossette ? 1 : 0) {
+        lighting.record(color, moving: velocity, width: width)
+      }
     }
+    registerFireworkLighting(lighting, at: point, radius: crossette ? 96 : 48, strength: crossette ? 0.22 : 0.13)
   }
 
   private func firecracker(at point: SIMD2<Float>, scale: Float) {
@@ -1443,13 +1617,19 @@ final class WeatherSimulation {
     if fireworkImpulses.count < 16 {
       fireworkImpulses.append(FireworkImpulse(point:point,radius:60*scale,speed:(reducedMotion ? 20:60)*scale))
     }
+    var lighting = FireworkLighting()
     for i in 0..<(reducedMotion ? 5 : 12) {
       let angle = range(0, .pi)
       let speed = range(24, 70) * scale * (reducedMotion ? 0.5 : 1)
-      spark(at: point, velocity: SIMD2(cos(angle), sin(angle)) * speed,
-        color: Self.fireworkColors[i % 4 == 0 ? 1 : 0], width: range(12, 18),
-        lifetime: reducedMotion ? 1.3 : range(0.35, 0.7), trail: 0)
+      let velocity = SIMD2(cos(angle), sin(angle)) * speed
+      let color = Self.fireworkColors[i % 4 == 0 ? 1 : 0]
+      let width = range(12, 18)
+      if spark(at: point, velocity: velocity, color: color, width: width,
+        lifetime: reducedMotion ? 1.3 : range(0.35, 0.7), trail: 0) {
+        lighting.record(color, moving: velocity, width: width)
+      }
     }
+    registerFireworkLighting(lighting, at: point, radius: 82 * scale, strength: 0.2)
   }
 
   private func drop(at point: SIMD2<Float>, splash: Bool) -> WeatherParticle {
@@ -1462,14 +1642,16 @@ final class WeatherSimulation {
         drizzle ? 290 : 650, (effect == .storm || effect == .lightning) ? 1200 : drizzle ? 470 : 930
       )
     }
+    let width = splash ? range(2.2, 3.2) : range(drizzle ? 2.2 : 2.7, drizzle ? 2.8 : 3.8)
+    let streak = splash ? range(3, 6) : speed * (drizzle ? 0.024 : 0.029)
+    let vx = splash ? range(-110, 110) : wind
+      + ((manualWind || dynamics != nil) ? 0 : (effect == .storm || effect == .lightning ? 80 : 12))
+    let vy = splash ? range(50, 160) : -speed
+    let seed = unit()
+    let perspective = usesWallpaperDepth && !splash ? 0.84 + seed * 0.28 : 1
     return WeatherParticle(
-      rect: SIMD4(
-        point.x, point.y,
-        splash ? range(2.2, 3.2) : range(drizzle ? 2.2 : 2.7, drizzle ? 2.8 : 3.8),
-        splash ? range(3, 6) : speed * (drizzle ? 0.024 : 0.029)),
-      motion: SIMD4(
-        splash ? range(-110, 110) : wind + ((manualWind || dynamics != nil) ? 0 : (effect == .storm || effect == .lightning ? 80 : 12)),
-        splash ? range(50, 160) : -speed, unit(), splash ? 5 : 0),
+      rect: SIMD4(point.x, point.y, width, streak * perspective),
+      motion: SIMD4(vx, vy * perspective, seed, splash ? 5 : 0),
       color: SIMD4(0.74, 0.86, 0.97, splash ? 0.7 : range(0.65, 0.88)),
       life: SIMD4(0, splash ? range(0.35, 0.7) : 16, 0, 0))
   }

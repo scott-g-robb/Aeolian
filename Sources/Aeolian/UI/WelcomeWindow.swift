@@ -393,7 +393,8 @@ final class SetupPageView: NSView {
     addSubview(content)
     NSLayoutConstraint.activate([
       content.centerXAnchor.constraint(equalTo: centerXAnchor),
-      content.centerYAnchor.constraint(equalTo: centerYAnchor, constant: page == .welcome ? -22 : -12),
+      page == .customisation ? content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -96)
+        : content.centerYAnchor.constraint(equalTo: centerYAnchor, constant: page == .welcome ? -22 : -12),
       content.widthAnchor.constraint(equalTo: widthAnchor, constant: -80),
     ])
     next.keyEquivalent = "\r"

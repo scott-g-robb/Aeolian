@@ -337,7 +337,7 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
         }
         weather.latitude = (coordinate.latitude * 100).rounded() / 100
         weather.countryCode = countryCode
-        weather.timeZoneIdentifier = locationTimeZone?.identifier
+        weather.timeZoneIdentifier = locationTimeZone?.identifier ?? weather.timeZoneIdentifier
         requestTimeout?.invalidate(); requestTimeout = nil
         task = nil
         snapshot = weather
@@ -419,7 +419,7 @@ final class LiveWeather: NSObject, CLLocationManagerDelegate {
       countryCode = place.isoCountryCode
       locationTimeZone = place.timeZone
       snapshot?.countryCode = countryCode
-      snapshot?.timeZoneIdentifier = locationTimeZone?.identifier
+      if let identifier = locationTimeZone?.identifier { snapshot?.timeZoneIdentifier = identifier }
       rescheduleCelebrations()
       if let name = LocationPresentation.name(
         district: place.subLocality,

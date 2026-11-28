@@ -20,6 +20,11 @@ struct WeatherUniforms {
 final class WeatherRenderer {
   let simulation: WeatherSimulation
   private let device: MTLDevice
+  private let depthParticles: MTLRenderPipelineState?
+  private let depthCanopy: MTLRenderPipelineState?
+  var wallpaperDepth: WallpaperDepth.Binding?
+  var wallpaperBlend: Float = 0
+  var environmentGlow: Float = 0
   private let particles: MTLRenderPipelineState
   private let canopy: MTLRenderPipelineState?
   private let water: MTLRenderPipelineState
@@ -67,6 +72,8 @@ final class WeatherRenderer {
     if let reusing {
       windowOccluders = reusing.windowOccluders
       particles = reusing.particles
+      depthParticles = reusing.depthParticles
+      depthCanopy = reusing.depthCanopy
       canopy = reusing.canopy
       water = reusing.water
       fallback = reusing.fallback
@@ -91,6 +98,8 @@ final class WeatherRenderer {
       return try device.makeRenderPipelineState(descriptor: descriptor)
     }
     particles = try pipeline("weatherVertex", "weatherFragment")
+    depthParticles = try? pipeline("weatherVertex", "depthWeatherFragment")
+    depthCanopy = try? pipeline("weatherVertex", "depthCanopyFragment")
     canopy = try? pipeline("weatherVertex", "canopyFragment")
     water = try pipeline("waterVertex", "waterFragment")
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(
@@ -224,7 +233,7 @@ final class WeatherRenderer {
     }
     uniforms = WeatherUniforms(
       viewSize: simulation.size, time: simulation.time,
-      opacity: Self.entranceOpacity(age: simulation.elapsed-startedAt, atmospheric: simulation.effect.hasBanks), light: SIMD4(light, 1)
+      opacity: Self.entranceOpacity(age: simulation.elapsed-startedAt, atmospheric: simulation.effect.hasBanks), light: SIMD4(light, 1 + environmentGlow)
     )
     uniforms.cursor = simulation.interaction
     uniforms.screen = SIMD4(
@@ -438,7 +447,15 @@ final class WeatherRenderer {
       u.details.w = simulation.sky.maskPhase
     }
     encoder.setFragmentTexture(reflection ?? fallback, index: 0)
-    encoder.setRenderPipelineState(onlyCanopy && usesCanopySpecialization ? canopy ?? particles : particles)
+    if let wallpaperDepth, let depthParticles {
+      var mapping = wallpaperDepth.coordinates
+      u.viewport.w = wallpaperBlend
+      encoder.setRenderPipelineState(onlyCanopy && usesCanopySpecialization ? depthCanopy ?? depthParticles : depthParticles)
+      encoder.setFragmentTexture(wallpaperDepth.texture, index: 1)
+      encoder.setFragmentBytes(&mapping, length: MemoryLayout<SIMD4<Float>>.stride, index: 7)
+    } else {
+      encoder.setRenderPipelineState(onlyCanopy && usesCanopySpecialization ? canopy ?? particles : particles)
+    }
     encoder.setVertexBuffer(frames[atmosphereIndex], offset: 0, index: 0)
     encoder.setFragmentBuffer(liquidFrames[atmosphereIndex],offset:0,index:6)
     encoder.setVertexBytes(&u, length: MemoryLayout<WeatherUniforms>.stride, index: 1)

@@ -79,6 +79,8 @@ cp -X Resources/PrivacyInfo.xcprivacy "$app/Contents/Resources/PrivacyInfo.xcpri
 cp -X Resources/AppleWeatherMark.png "$app/Contents/Resources/AppleWeatherMark.png"
 cp -R -X Resources/Sounds "$app/Contents/Resources/Sounds"
 cp -R -X Sources/Aeolian/Strings "$app/Contents/Resources/Strings"
+xcrun coremlcompiler compile Sources/Aeolian/Models/DepthAnythingV2SmallF16P6.mlpackage "$app/Contents/Resources"
+cp -X Sources/Aeolian/Models/Apache-2.0.txt "$app/Contents/Resources/DepthAnything-LICENSE.txt"
 /usr/bin/xattr -dr com.apple.quarantine "$app/Contents/Resources"
 if [[ -n "${BUNDLE_IDENTIFIER:-}" ]]; then
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_IDENTIFIER" "$app/Contents/Info.plist"

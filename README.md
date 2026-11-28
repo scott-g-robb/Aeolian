@@ -10,13 +10,16 @@
   <a href="#build">Build from source</a>
 </p>
 <p align="center">macOS 14+ · Apple silicon &amp; Intel · Free for noncommercial use</p>
-<p align="center">Current build: <strong>0.15.1 (94)</strong> · <a href="CHANGELOG.md">What's changed since 0.13.2</a></p>
+<p align="center">Development build <strong>0.16.0 (99)</strong> · <a href="CHANGELOG.md">What's changed since 0.13.2</a></p>
 
 ![Snow, rain, storm clouds, mist, fireflies and autumn leaves rendered by Aeolian](docs/assets/scenes.png)
 
 Aeolian lives in your menu bar and brings interactive weather to your Mac. Snow settles
 on windows. Rain gathers in reflective puddles. Clouds curl around your cursor.
-Choose a scene, or let Live Weather follow the sky outside. Most Cloud Wisps pass behind windows, with occasional foreground billows.
+Choose a scene, or let Live Weather follow the sky outside. Wallpaper depth lets
+particles and wildlife pass behind mountains, buildings and foreground subjects.
+In **Settings → Weather & Desktop → Environment Mode**, choose **Realistic** for
+restrained effects or **Immersive** for richer atmosphere and more frequent events.
 Fireworks mixes ten real-world effect styles, from small firecracker strings to
 willows and splitting crossettes. Live Weather can add regional celebrations in
 30-minute local-time windows, with New Year starting exactly at midnight. The
@@ -282,7 +285,7 @@ Failed replacement restores the previous copy. There is no persistent update hel
 ## Privacy & weather sources
 
 - **Location Services** is requested through setup or an explicit Live Weather/Refresh action. A more accurate fix and neighbourhood-first place names improve local labels. Weather coordinates are rounded to roughly a kilometre; reverse geocoding uses coordinates rounded to roughly 100 metres. Location and weather readings remain in memory.
-- **Screenshot Access** permits occasional reduced-resolution screenshots for water reflections, fog bloom and heat refraction. No `SCStream`, video or audio recording is used. IOSurface images stay in GPU-accessible memory and are never saved or uploaded. Aeolian windows and off-screen/fully covered windows are excluded. macOS still grants this through its **Screen & System Audio Recording** privacy category and controls any access indicators; screenshot APIs do not provide a promise that no indicator will appear. Stop Sharing/permission revocation is respected until an explicit capture choice resumes it.
+- **Screenshot Access** permits occasional reduced-resolution screenshots for water reflections, fog bloom, heat refraction, Dock accumulation and depth on native wallpapers whose visible frame macOS does not expose as a still image. Aeolian uses the original image for depth when available and waits for a stable frame before analyzing a changing wallpaper. Wallpaper depth is processed locally and cached in memory. No `SCStream`, video or audio recording is used. IOSurface images stay in GPU-accessible memory and are never saved or uploaded. Aeolian windows and off-screen/fully covered windows are excluded. macOS still grants this through its **Screen & System Audio Recording** privacy category and controls any access indicators; screenshot APIs do not provide a promise that no indicator will appear. Stop Sharing/permission revocation is respected until an explicit capture choice resumes it.
 - **Apple Weather** supplies Live Weather in both distributions. Aeolian retries once after a transient lookup failure and keeps the last fresh reading during recovery. Attribution-image failures never discard successful weather data.
 
 The distributed app uses native WeatherKit authorization for all Macs; users do not

@@ -20,7 +20,13 @@ final class ScreenSnow {
   private let reflection: ScreenReflection
   private let dockCapture = DockShelfCapture()
   private var placementTimer: Timer?
-  private var coveredGeometryCheck: CFTimeInterval = -1
+  private var presentationTimer: Timer?
+  private var nextPresentationCheck: CFTimeInterval = -.infinity
+  private var presentation = DesktopPresentation()
+  private var fullScreenWindowOccludesFrame = false
+  private var checkingPresentation = false
+  private var restoredVisibilityUntil: CFTimeInterval = -.infinity
+  private var knownFullScreenSpaces: Set<UInt64>?
   private let occlusionMask = WindowOcclusionMask()
   private var effect = WeatherEffect.snow
   private var appliedScene: WeatherScene?
@@ -28,74 +34,45 @@ final class ScreenSnow {
   private let tracker: WindowTracker
   private var geometryRevision: UInt64 = .max
   private let light = SceneLight()
+  private var environmentTimer: Timer?
+  private var wallpaperTimer: Timer?
+  private let wallpaperFrames: WallpaperFrameSource
+  private var wallpaperDepthEnabled = Preferences.wallpaperDepthEnabled
+  private var wallpaperURL: URL?
+  private var wallpaperRequest = 0
+  private var wallpaperPending = false
+  private var wallpaperCapture: Task<Void, Never>?
+  private var wallpaperCaptureAt = -Double.infinity
+  private var wallpaperCaptureNotBefore = -Double.infinity
+  private var wallpaperSignature: WallpaperSignature?
+  private var nativeDepthCache: [(signature: WallpaperSignature, depth: WallpaperDepth?)] = []
+  private var usesCapturedWallpaper = false
+  private var wallpaperWasFullScreen = false
+  private var wallpaperNeedsRevalidation = false
+  private var wallpaperMap: WallpaperDepth?
+  private var wallpaperTexture: MTLTexture?
   private(set) var screen: NSScreen
   /// Awake and showing; at rest with nothing to draw, the view may still be paused.
   private var active = true
-  /// An app in full screen on this display: the snow fades out of its way and waits until it goes.
-  private(set) var covered = false
-  /// A full-screen app's Space is the current one here, though Mission Control may still show over it.
-  private var fullScreenCurrent = false
-  /// The snow stays over full-screen apps instead of fading out of their way.
+  var covered: Bool { presentation.hidden }
+  var presentationSuspended: Bool { presentation.suspended }
+  var desktopFrame: DesktopFramePresentation { presentation.frame }
+  private var compositorFrame: DesktopFramePresentation { fullScreenWindowOccludesFrame ? .desktop : desktopFrame }
+  var retainsPresentationFrame: Bool { renderer.retainsPresentationFrame }
   var overFullScreen = false {
     didSet {
       guard overFullScreen != oldValue else { return }
-      following = false
-      arriving = false
-      goneFullScreenAt = -10
-      fullScreenSpaces = nil
       updatePlacement()
       checkCovered()
-      activityChanged()
     }
   }
-  /// Mission Control shows over a full-screen app's Space, picked in it or opened from it: the snow stays until
-  /// the app fills the screen.
-  private var exposed = false
-  private var exposedSeenAt: CFTimeInterval = 0
-  /// Mission Control can drop out of the window list for a moment as it moves to a full-screen app's Space: the
-  /// app covers the snow only once Mission Control has stayed away a little while.
-  private var coverAfter: CFTimeInterval = 0
-  /// Swiped away from the full-screen app, its Space still current while the desktop slides back in.
-  private var leaving = false
-  /// An app here going full screen, its Space about to slide in.
-  private var arriving = false
-  /// The full-screen apps' Spaces on this display at the last look.
-  private var fullScreenSpaces: Set<UInt64>?
-  private var spacesSeenAt: CFTimeInterval = 0
-  /// When an app here last went full screen: its Space is added as the move starts, and is current only once it's in.
-  private var goneFullScreenAt: CFTimeInterval = -10
-  /// How much of the screen a full-screen app's Space covers as it slides, as seen without the windows tracked.
-  private var untrackedShare: CGFloat = 0
-  private var shareSeenAt: CFTimeInterval = 0
-  /// Hidden by the window server, as while an app goes full screen.
-  private var occluded = false
-  /// What the overlays were last faded to; nil while they follow a slide.
-  private var alphaTarget: CGFloat? = 1
-  /// Following a slide between a desktop and a full-screen app: how much of the snow shows, and how much it's
-  /// heading for.
-  private var following = false
-  private var slideAlpha: CGFloat = 1
-  private var slideGoal: CGFloat = 1
-  private var slideFrameAt: CFTimeInterval = 0
-  /// Looks for the desktop sliding back in while a full-screen app hides the snow.
   private let snowOnWindows: () -> Bool
   private let fullScreenSpaceShowing: (CGDirectDisplayID) -> Bool
   private var asleep = false
-  /// Asks for the snow to be woken or put to rest again.
   var activityChanged: () -> Void = {}
-  /// Faded all the way out for a full-screen app: the snow keeps falling until then.
-  private var gone = false
+  var givesWay: Bool { presentationSuspended }
   private var fadeEndsAt: CFTimeInterval = 0
-  /// Hidden for a full-screen app: nothing to draw.
-  var givesWay: Bool { covered && !leaving && gone }
-  /// Fading in or out: still drawn, though the window server may already count the overlay as hidden, as while a
-  /// full-screen app picked in Mission Control zooms in.
-  var fading: Bool { CACurrentMediaTime() < fadeEndsAt }
-  /// The quickest the snow comes in and goes, in seconds from none to all of it.
-  private static let fadeIn: CGFloat = 0.35
-  private static let fadeOut: CGFloat = 0.15
-  /// Picked in Mission Control or switched to, a full-screen app zooms in from where it was: the snow goes with it.
-  private static let giveWay: CGFloat = 0.4
+  var fading: Bool { !presentationSuspended && CACurrentMediaTime() < fadeEndsAt }
   var autumn: Bool {
     get { simulation.autumn }
     set { simulation.autumn = newValue }
@@ -105,6 +82,7 @@ final class ScreenSnow {
     appliedScene = nil
     self.effect = effect
     renderer.setEffect(effect, calm: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    watchWallpaper()
     startPlacementWatcher()
     wake()
   }
@@ -114,6 +92,8 @@ final class ScreenSnow {
     appliedScene = scene
     effect = scene.primary
     renderer.setScene(scene, calm: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    watchEnvironment()
+    watchWallpaper()
     startPlacementWatcher()
     wake()
   }
@@ -122,6 +102,8 @@ final class ScreenSnow {
     guard intensity != appliedIntensity else { return }
     appliedIntensity = intensity
     renderer.setIntensity(intensity)
+    watchEnvironment()
+    watchWallpaper()
     startPlacementWatcher()
     wake()
   }
@@ -203,8 +185,9 @@ final class ScreenSnow {
     get {renderer.soundEvent}
     set {renderer.soundEvent=newValue}
   }
-  var frameCounts: (delivered: Int, presented: Int, geometryQueries: Int) {
-    (frameClock?.deliveredFrames ?? 0, frameClock?.presentedFrames ?? 0, tracker.queryCount)
+  var frameCounts: (delivered: Int, presented: Int, geometryQueries: Int, cleared: Int) {
+    (frameClock?.deliveredFrames ?? 0, frameClock?.presentedFrames ?? 0, tracker.queryCount,
+      frameClock?.clearedFrames ?? 0)
   }
   var profileTimings: (input: Double, simulation: Double, encode: Double, particles: Int) {
     (renderer.profileInput, renderer.profileSimulation, renderer.profileEncode, renderer.weather.particleCount)
@@ -212,6 +195,7 @@ final class ScreenSnow {
   var profileGPUTime: Double { renderer.profileGPUTime }
   var profileWaterDepth: Float { renderer.weather.water.map(\.top).max() ?? 0 }
   func refreshCapturePermission() {
+    wallpaperChanged()
     guard !reflection.isCapturing else { return }
     reflection.invalidate(); wake()
   }
@@ -220,11 +204,14 @@ final class ScreenSnow {
   var hasContent: Bool {
     renderer.hasContent
   }
+  var hasWallpaperDepth: Bool { renderer.wallpaperDepth != nil }
 
   /// Native background fog and the Dock strip can remain visible when the
   /// foreground layer is covered. A context menu must not stop all three.
   var hasVisibleLayer: Bool {
-    [window, dock.window, backgroundFog.window].contains { $0.occlusionState.contains(.visible) }
+    // WindowServer can still report the old opacity during the reveal transaction.
+    CACurrentMediaTime() < restoredVisibilityUntil
+      || [window, dock.window, backgroundFog.window].contains { $0.occlusionState.contains(.visible) }
   }
 
   func clear(direction: Float, calm: Bool) {
@@ -234,6 +221,7 @@ final class ScreenSnow {
 
   init?(screen: NSScreen, device: MTLDevice, tracker: WindowTracker = WindowTracker(),
     fullScreenSpaceShowing: @escaping (CGDirectDisplayID) -> Bool = { Spaces.fullScreen(on: $0)?.showing ?? false },
+    wallpaperFrames: WallpaperFrameSource = .desktop,
     snowOnWindows: @escaping () -> Bool) {
     guard let displayID = screen.displayID else { return nil }
     let simulation = SnowSimulation(
@@ -253,6 +241,7 @@ final class ScreenSnow {
     self.snowOnWindows = snowOnWindows
     self.fullScreenSpaceShowing = fullScreenSpaceShowing
     self.tracker = tracker
+    self.wallpaperFrames = wallpaperFrames
     self.displayID = displayID
     self.screen = screen
     self.renderer = renderer
@@ -296,6 +285,10 @@ final class ScreenSnow {
     renderer.windowSurfaces = { [unowned self] now in
       // Behind the windows the snow still settles on them: what lies on a window's top edge is above it, in
       // plain view.
+      if now >= nextPresentationCheck {
+        checkCovered(now: now)
+      }
+      guard !presentationSuspended else { return nil }
       let onWindows = snowOnWindows()
       #if APP_STORE
       dockCapture.refresh(displayID: displayID, now: now,
@@ -307,6 +300,10 @@ final class ScreenSnow {
       if panels != panelFrames { panelFrames = panels; updatePlacement() }
       let update = tracker.poll(now: now, eager: NSEvent.pressedMouseButtons != 0,
         frameInterval: (renderer.hasFog || renderer.hasWater) ? 1/Double(renderer.presentationFrameRate) : 1.0/62)
+      if tracker.fullScreenInView || update?.sliding == true {
+        checkCovered(now: now)
+        if presentationSuspended { return nil }
+      }
       renderer.setDepartingWindows(tracker.decorationDepartures(),now:now)
       let geometryChanged = geometryRevision != tracker.geometryRevision
       if geometryChanged {
@@ -315,7 +312,6 @@ final class ScreenSnow {
         renderer.desktopMoved(now: now)
       }
       renderer.accumulatesOnWindows = onWindows
-      watchForFullScreen(now: now, tracked: true)
       if geometryChanged {
         renderer.setCoverFrames(
           tracker.covers.map {
@@ -325,6 +321,7 @@ final class ScreenSnow {
       return update
     }
     renderer.sceneLight = { [unowned self] now in
+      guard !presentationSuspended else { return (light.light, light.shadowTint, light.rim) }
       light.update(screen: self.screen, now: now)
       renderer.reflection = reflection.update(
         screen: self.screen, now: now,
@@ -350,6 +347,7 @@ final class ScreenSnow {
       renderer.heatBackground = nil
       renderer.reflection = nil
       renderer.fogBloomTexture = nil
+      watchWallpaper()
       renderingPaused = true
       renderer.releaseFrames(of: view)
       if self.simulation.snowfall == .off && !hasContent {
@@ -360,8 +358,7 @@ final class ScreenSnow {
     renderer.holdStaticFrame = { [unowned self] in
       // Native geometry notifications resume presentation before any movement.
       // Without them, retain the ordinary clock rather than risk a stale rim.
-      guard WindowChanges.shared.available, active, !asleep, !covered, !fading,
-        !arriving, !following else { return }
+      guard WindowChanges.shared.available, active, !asleep, !presentationSuspended, !fading else { return }
       startPlacementWatcher()
       frameClock?.holdFrame()
     }
@@ -380,21 +377,17 @@ final class ScreenSnow {
   private func startPlacementWatcher() {
     guard simulation.snowfall != .off || hasContent else { return }
     guard placementTimer == nil,
-      DisplayActivity(awake: !asleep, fullScreen: covered, visible: false, fading: false)
+      DisplayActivity(awake: !asleep, fullScreen: presentationSuspended, visible: false, fading: false)
         .pollsWindows
     else { return }
     let timer = Timer(timeInterval: 1.0/60, repeats: true) { [weak self] _ in
-      guard let self, !asleep, !covered, renderingPaused else { return }
-      // Drawing can stop before the full-screen Space finishes its transition.
-      checkCovered()
-      if covered {
-        placementTimer?.invalidate()
-        placementTimer = nil
-        activityChanged()
-        return
-      }
-      if simulation.snowfall == .off && !hasContent { return }
-      if let update = tracker.poll(now: CACurrentMediaTime(), eager: false) {
+      guard let self, !asleep, !presentationSuspended, renderingPaused else { return }
+      let now = CACurrentMediaTime()
+      if now >= nextPresentationCheck { checkCovered(now: now) }
+      guard !presentationSuspended, simulation.snowfall != .off || hasContent else { return }
+      if let update = tracker.poll(now: now, eager: false) {
+        if tracker.fullScreenInView || update.sliding { checkCovered(now: now) }
+        if presentationSuspended { return }
         renderer.updateWindows(update, onWindows: snowOnWindows())
       }
       if renderer.setDepartingWindows(tracker.decorationDepartures(),now:CACurrentMediaTime()) {wake()}
@@ -411,8 +404,215 @@ final class ScreenSnow {
     placementTimer = timer
   }
 
+  private func watchEnvironment() {
+    guard renderer.hasLiveEnvironment, active, !asleep, appliedIntensity != .off else {
+      environmentTimer?.invalidate()
+      environmentTimer = nil
+      return
+    }
+    guard environmentTimer == nil else { return }
+    let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+      guard let self, renderingPaused, !asleep, !presentationSuspended else { return }
+      renderer.advanceEnvironment(now: CACurrentMediaTime())
+      if renderer.hasEnvironmentWork { wake() }
+    }
+    timer.tolerance = 0.14
+    environmentTimer = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
+
+  func setWallpaperDepthEnabled(_ enabled: Bool) {
+    guard wallpaperDepthEnabled != enabled else { return }
+    wallpaperDepthEnabled = enabled
+    if enabled {
+      wallpaperChanged()
+    } else {
+      wallpaperTimer?.invalidate()
+      wallpaperTimer = nil
+      cancelWallpaperWork()
+      wallpaperSignature = nil
+      renderer.wallpaperDepth = nil
+    }
+    if hasContent { wake() }
+  }
+
+  private func watchWallpaper(immediately: Bool = false) {
+    guard wallpaperDepthEnabled, active, !asleep, (appliedIntensity != .off || hasContent),
+      effect != .none || renderer.hasLiveEnvironment || hasContent else {
+      wallpaperTimer?.invalidate()
+      wallpaperTimer = nil
+      return
+    }
+    if wallpaperTimer == nil {
+      let timer = Timer(timeInterval: 12, repeats: true) { [weak self] _ in self?.refreshWallpaperDepth() }
+      timer.tolerance = 2
+      wallpaperTimer = timer
+      RunLoop.main.add(timer, forMode: .common)
+      refreshWallpaperDepth()
+    } else if immediately {
+      refreshWallpaperDepth()
+    }
+  }
+
+  func wallpaperChanged(after delay: CFTimeInterval = 0) {
+    invalidateWallpaperFrame(after: delay)
+    watchWallpaper(immediately: true)
+  }
+
+  private func cancelWallpaperWork() {
+    wallpaperRequest += 1
+    wallpaperPending = false
+    wallpaperCapture?.cancel()
+    wallpaperCapture = nil
+    wallpaperCaptureAt = -.infinity
+  }
+
+  private func invalidateWallpaperFrame(after delay: CFTimeInterval = 0) {
+    cancelWallpaperWork()
+    wallpaperCaptureNotBefore = max(wallpaperCaptureNotBefore, CACurrentMediaTime() + delay)
+    wallpaperSignature = nil
+    if usesCapturedWallpaper { installWallpaperDepth(nil) }
+  }
+
+  private func refreshWallpaperDepth() {
+    guard wallpaperDepthEnabled, active, !asleep, !presentationSuspended, !wallpaperWasFullScreen else { return }
+    let workspace = NSWorkspace.shared
+    let url = workspace.desktopImageURL(for: screen)
+    if url != wallpaperURL {
+      cancelWallpaperWork()
+      wallpaperSignature = nil
+      usesCapturedWallpaper = false
+      wallpaperURL = url
+      installWallpaperDepth(nil)
+    }
+    if !reflection.stoppedByUser && wallpaperFrames.hasAccess() {
+      if !usesCapturedWallpaper {
+        usesCapturedWallpaper = true
+        installWallpaperDepth(nil)
+      }
+      probeWallpaper()
+      return
+    }
+    if usesCapturedWallpaper {
+      if wallpaperCapture != nil || wallpaperSignature != nil { invalidateWallpaperFrame() }
+      return
+    }
+    guard let url, !wallpaperPending, url.lastPathComponent != "DefaultDesktop.heic",
+      !url.path.contains("/.default/"), !url.path.contains("/com.apple.idleassetsd/") else { return }
+    bindWallpaperDepth()
+    wallpaperPending = true
+    let request = wallpaperRequest
+    WallpaperDepthService.shared.request(url) { [weak self] map in
+      guard let self, request == wallpaperRequest else { return }
+      wallpaperPending = false
+      guard !usesCapturedWallpaper else { return }
+      installWallpaperDepth(map)
+    }
+  }
+
+  private func installWallpaperDepth(_ map: WallpaperDepth?) {
+    let changed = map !== wallpaperMap
+    if changed {
+      wallpaperMap = map
+      wallpaperTexture = view.device.flatMap { device in map?.texture(device: device) }
+    }
+    bindWallpaperDepth()
+    if changed && active && hasContent { wake() }
+  }
+
+  private func probeWallpaper() {
+    guard wallpaperCapture == nil, CACurrentMediaTime() - wallpaperCaptureAt >= 48 else { return }
+    wallpaperCaptureAt = CACurrentMediaTime()
+    let initialDelay = max(0, wallpaperCaptureNotBefore - wallpaperCaptureAt)
+    let generation = wallpaperRequest, size = screen.frame.size
+    wallpaperCapture = Task { @MainActor [weak self] in
+      guard let self else { return }
+      defer {
+        if generation == wallpaperRequest {
+          wallpaperCapture = nil
+          if wallpaperSignature == nil { wallpaperCaptureAt = -.infinity }
+        }
+      }
+      func canValidate() -> Bool {
+        generation == wallpaperRequest && !Task.isCancelled && active && !asleep
+          && !presentationSuspended && !wallpaperWasFullScreen && !reflection.stoppedByUser
+      }
+      do {
+        if initialDelay > 0 { try await Task.sleep(for: .seconds(initialDelay)) }
+        var previous: WallpaperSignature?
+        var settleInterval = 0.32
+        for attempt in 0..<11 {
+          if attempt > 0 { try await Task.sleep(for: .seconds(settleInterval)) }
+          guard canValidate() else { return }
+          let frame = try await wallpaperFrames.capture(displayID, size)
+          guard canValidate() else { return }
+          guard let frame, let sample = WallpaperSignature(frame) else {
+            previous = nil
+            continue
+          }
+          if let wallpaperSignature, sample.resembles(wallpaperSignature) { return }
+          wallpaperSignature = nil
+          installWallpaperDepth(nil)
+          let prior = previous
+          previous = sample
+          guard let prior else { continue }
+          guard sample.isStationary(comparedTo: prior) else {
+            settleInterval = 0.58
+            continue
+          }
+
+          // An aerial can report a familiar frame while it is still settling after unlock.
+          if let index = nativeDepthCache.firstIndex(where: { sample.resembles($0.signature) && prior.resembles($0.signature) }) {
+            let cached = nativeDepthCache.remove(at: index)
+            nativeDepthCache.append(cached)
+            wallpaperSignature = cached.signature
+            installWallpaperDepth(cached.depth)
+            return
+          }
+          let map = await wallpaperFrames.estimateDepth(frame)
+          guard canValidate() else { return }
+          let latest = try await wallpaperFrames.capture(displayID, size)
+          guard canValidate() else { return }
+          previous = latest.flatMap(WallpaperSignature.init)
+          guard let previous, sample.isStationary(comparedTo: previous) else {
+            settleInterval = 0.58
+            continue
+          }
+          nativeDepthCache.append((sample, map))
+          if nativeDepthCache.count > 4 { nativeDepthCache.removeFirst() }
+          wallpaperSignature = sample
+          installWallpaperDepth(map)
+          return
+        }
+      } catch {
+        if canValidate() { ScreenshotAccess.shared.invalidateIfDenied(error) }
+      }
+    }
+  }
+
+  private func bindWallpaperDepth() {
+    guard wallpaperDepthEnabled, let map = wallpaperMap, let texture = wallpaperTexture else {
+      renderer.wallpaperDepth = nil
+      return
+    }
+    if usesCapturedWallpaper {
+      renderer.wallpaperDepth = WallpaperDepth.Binding(texture: texture, coordinates: SIMD4(1, 1, 0, 0))
+      return
+    }
+    let options = NSWorkspace.shared.desktopImageOptions(for: screen)
+    let scale = (options?[.imageScaling] as? NSNumber).flatMap { NSImageScaling(rawValue: $0.uintValue) }
+    let placement = WallpaperPlacement(
+      pixels: CGSize(width: screen.frame.width * screen.backingScaleFactor,
+        height: screen.frame.height * screen.backingScaleFactor),
+      scaling: scale ?? .scaleProportionallyUpOrDown, clips: options?[.allowClipping] as? Bool ?? true)
+    renderer.wallpaperDepth = WallpaperDepth.Binding(texture: texture, coordinates: placement.coordinates(image: map.imageSize))
+  }
+
   func fit(to screen: NSScreen) {
+    let resized = self.screen.frame.size != screen.frame.size
     self.screen = screen
+    if resized { invalidateWallpaperFrame() }
+    watchWallpaper(immediately: true)
     window.setFrame(screen.frame, display: true)
     dock.fit(to: screen)
     backgroundFog.fit(to: screen)
@@ -441,24 +641,42 @@ final class ScreenSnow {
 
   /// `asleep` with the screens off, locked or switched away from: nothing is seen, so the frames are given back.
   func setActive(_ active: Bool, asleep: Bool) {
+    let wasAsleep = self.asleep
     self.asleep = asleep
     self.active = active
-    if !active || asleep || covered { dockCapture.stop(); tracker.publicDockShelf = nil }
-    if asleep || covered {
-      placementTimer?.invalidate()
-      placementTimer = nil
-    } else {
-      startPlacementWatcher()
+    if wasAsleep && !asleep {
+      invalidateWallpaperFrame(after: 0.45)
+      checkCovered(notify: false)
+      if !presentationSuspended && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        let now = CACurrentMediaTime()
+        renderer.easePresentation(to: 0, at: now, duration: 0)
+        renderer.easePresentation(to: 1, at: now, duration: 0.28)
+      }
     }
-    if !active {
+    watchEnvironment()
+    watchWallpaper()
+    watchPresentation()
+    if asleep || (!active && !presentationSuspended) {
+      dockCapture.stop()
+      if wallpaperCapture != nil || wallpaperPending { cancelWallpaperWork() }
       reflection.stop()
       renderer.heatBackground = nil
       renderer.reflection = nil
       renderer.fogBloomTexture = nil
     }
+    if asleep || presentationSuspended {
+      placementTimer?.invalidate()
+      placementTimer = nil
+    } else {
+      startPlacementWatcher()
+    }
+    if presentationSuspended && !asleep {
+      return
+    }
     if !active {
+      tracker.publicDockShelf = nil
       renderer.releaseFrames(of: view)
-      frameClock?.isPaused = true // A held static frame must clear for setup/sleep too.
+      frameClock?.isPaused = true
     }
     guard renderingPaused == active else { return }
     if active { Renderer.fitDrawable(of: view) }
@@ -466,13 +684,10 @@ final class ScreenSnow {
     if active { renderer.resetClock() }
   }
 
-  /// Setup has released all frames. Reintroduce the whole composition gently,
-  /// including a previously formed cloud scene resumed from retirement.
+  /// Reintroduce the scene after onboarding.
   func resumeAfterSetup() {
-    guard !covered else { return }
+    guard !presentationSuspended else { return }
     let duration: Double = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.2 : 1.4
-    following = false
-    alphaTarget = 1
     fadeEndsAt = CACurrentMediaTime()+duration
     for overlay in [window,dock.window,backgroundFog.window] { overlay.alphaValue = 0 }
     NSAnimationContext.runAnimationGroup { context in
@@ -483,12 +698,17 @@ final class ScreenSnow {
   }
 
   private func wake() {
-    guard active, renderingPaused else { return }
+    guard active, !presentationSuspended, renderingPaused else { return }
     Renderer.fitDrawable(of: view)
     renderingPaused = false
     renderer.resetClock()
   }
   func noteMinimizeMouseDown(now:Double) {
+    if covered && !asleep {
+      presentation.hold(at: now)
+      checkCovered(now: now)
+      return
+    }
     let mouse=NSEvent.mouseLocation
     if tracker.noteMouseDown(at:CGPoint(x:mouse.x,y:tracker.primaryHeight-mouse.y),now:now) {
       renderer.setDepartingWindows(tracker.departingWindowIDs,now:now);wake()
@@ -496,7 +716,9 @@ final class ScreenSnow {
   }
 
   func beginExit(duration: Double) {
-    exiting = true; following = false; alphaTarget = 0
+    exiting = true
+    presentationTimer?.invalidate()
+    presentationTimer = nil
     fadeEndsAt = CACurrentMediaTime() + duration
     NSAnimationContext.runAnimationGroup { context in
       context.duration = duration
@@ -526,233 +748,167 @@ final class ScreenSnow {
     // overlay's level makes existing particles teleport across real windows.
     let occluders = panelFrames
     if let layer = view.layer {
-      occlusionMask.apply(to: layer, bounds: local, excluding: occluders)
+      occlusionMask.apply(to: layer, bounds: local, excluding: occluders, presentation: compositorFrame,
+        pinnedAcrossSpaces: window.isPinnedAcrossSpaces)
     }
     dock.setOccludingWindows(occluders)
   }
 
-  /// Going full screen, an app adds its Space as the move starts, though it is the current one only once the app is
-  /// in. Swiped between a desktop and a full-screen app, the snow follows the desktop: as much of it shows as the
-  /// square of the desktop's share of the screen, so it is faint while the app fills most of it.
-  private func watchForFullScreen(now: CFTimeInterval, tracked: Bool) {
-    guard !overFullScreen else { return }
-    if covered {
-      // Still drawn while fading out under the app: the lookout watches for the desktop until it comes back.
-      guard leaving else { return }
-      if now - shareSeenAt >= 1.0 / 30 {
-        shareSeenAt = now
-        guard let shown = tracker.desktopShare(now: now), shown > 0 else {
-          setLeaving(false)
-          return
-        }
-        slideGoal = shown * shown
-      }
-      follow(now: now)
-      return
+  private func checkCovered(now: CFTimeInterval = CACurrentMediaTime(), notify: Bool = true) {
+    guard !asleep, !exiting, !checkingPresentation else { return }
+    checkingPresentation = true
+    defer { checkingPresentation = false }
+    nextPresentationCheck = now + 0.065
+    let geometry = tracker.fullScreenGeometry(now: now, observingMotion: presentationSuspended,
+      trackingDesktop: presentation.needsFastSampling && desktopFrame != .desktop)
+    var moving = geometry.moving
+    if let spaces = Spaces.fullScreen(on: displayID)?.spaces {
+      if let knownFullScreenSpaces, !spaces.isSubset(of: knownFullScreenSpaces) { moving = true }
+      knownFullScreenSpaces = spaces
     }
-    if now - spacesSeenAt >= 0.1 {
-      spacesSeenAt = now
-      if let spaces = Spaces.fullScreen(on: displayID)?.spaces {
-        if let known = fullScreenSpaces, !spaces.isSubset(of: known) { goneFullScreenAt = now }
-        fullScreenSpaces = spaces
-      }
+    let fullScreen = geometry.fullScreen || fullScreenSpaceShowing(displayID) || (covered && geometry.missionControl)
+    let wasSuspended = presentationSuspended
+    let wasCovered = covered
+    let previousFrame = desktopFrame
+    let wasNativelyOccluded = fullScreenWindowOccludesFrame
+    presentation.update(now: now, fullScreen: fullScreen, moving: moving, showOverFullScreen: overFullScreen,
+      fullyCovered: geometry.fullScreen, crossingFullScreen: geometry.crossing, slide: geometry.slide, exitingWindows: geometry.exitingWindows)
+    fullScreenWindowOccludesFrame = desktopFrame == .hidden && geometry.fullScreen
+    if fullScreen && !wallpaperWasFullScreen {
+      wallpaperWasFullScreen = true
+      cancelWallpaperWork()
+    } else if !fullScreen && !presentationSuspended && (wallpaperWasFullScreen || wallpaperNeedsRevalidation) {
+      wallpaperWasFullScreen = false
+      wallpaperNeedsRevalidation = false
+      wallpaperChanged()
     }
-    if now - exposedSeenAt >= 0.15 {
-      exposedSeenAt = now
-      let previouslyCovered = covered
-      checkCovered(now:now)
-      if covered != previouslyCovered { activityChanged() }
-      if covered { return }
-    }
-    let canSlide = !(fullScreenSpaces ?? []).isEmpty
-    // Untracked, the window list is read only while there is a full-screen app here to swipe to.
-    if !tracked && canSlide && now - shareSeenAt >= (untrackedShare > 0 ? 1.0 / 30 : 0.1) {
-      shareSeenAt = now
-      untrackedShare = tracker.readFullScreenShare(now: now)
-    }
-    let share = !canSlide ? 0 : tracked ? tracker.fullScreenShare : untrackedShare
-    let entering = now - goneFullScreenAt < 1
-    if entering != arriving {
-      arriving = entering
-      if arriving { following = false }
-      fade()
-    }
-    guard !arriving, share > 0 || following else { return }
-    if !following { startFollowing(now: now) }
-    slideGoal = (1 - share) * (1 - share)
-    follow(now: now)
-    if share == 0 && slideAlpha >= 0.999 {
-      following = false
-      fade()
-    }
-  }
-
-  /// The overlays sit in a Space of their own that shows over every other, full-screen apps' too.
-  private func checkCovered(now:Double = CACurrentMediaTime()) {
-    let was = covered
-    let wasFullScreen = fullScreenCurrent
-    fullScreenCurrent =
-      !overFullScreen
-      && (fullScreenSpaceShowing(displayID)
-        || tracker.geometryShowsFullScreen(now: now))
-    if fullScreenCurrent && !wasFullScreen && !was { coverAfter = now + 0.2 }
-    exposed = fullScreenCurrent && (now < coverAfter || tracker.missionControlShows(now: now))
-    covered = fullScreenCurrent && !exposed
-    if covered != was {
-      fullScreenSpaces = nil
-      leaving = false
-      if covered {
+    if presentationSuspended != wasSuspended {
+      let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      fadeEndsAt = 0
+      if presentationSuspended {
+        restoredVisibilityUntil = -.infinity
+        renderer.easePresentation(to: 0, at: now, duration: reduceMotion || renderingPaused ? 0 : 0.24)
+        dockCapture.pause()
+        if wallpaperCapture != nil { cancelWallpaperWork() }
+        reflection.pause()
         placementTimer?.invalidate()
         placementTimer = nil
+      } else {
+        renderer.setPresentationSuspended(false)
+        renderer.easePresentation(to: 1, at: now, duration: reduceMotion ? 0 : 0.28)
+        restoredVisibilityUntil = now + 0.20
+        let update = tracker.restoreDesktop(now: now)
+        renderer.spaceChanged()
+        renderer.updateWindows(update, onWindows: snowOnWindows())
+        renderer.setCoverFrames(tracker.covers.map {
+          SIMD4(Float($0.minX), Float($0.minY), Float($0.maxX), Float($0.maxY))
+        }, ids: tracker.coverIDs)
+        geometryRevision = tracker.geometryRevision
+        updatePlacement()
+        watchWallpaper(immediately: true)
       }
     }
-    if covered && !was { following = false }
-    if was && !covered {
-      arriving = false
-      goneFullScreenAt = -10
+    if presentationSuspended && !renderer.presentationSuspended
+      && (desktopFrame == .hidden || renderer.presentationRate(at: now) <= 0.001) {
+      renderer.easePresentation(to: 0, at: now, duration: 0)
+      renderer.setPresentationSuspended(true)
+      holdPresentationFrame()
     }
-    fade()
-  }
-
-  private func setLeaving(_ next: Bool) {
-    guard next != leaving else { return }
-    leaving = next
-    if leaving {
-      startFollowing(now: CACurrentMediaTime())
-      shareSeenAt = 0
-    } else {
-      following = false
+    if previousFrame != desktopFrame || wasCovered != covered || wasNativelyOccluded != fullScreenWindowOccludesFrame {
+      applyDesktopFrame()
     }
-    fade()
-    activityChanged()
+    if wasSuspended && !presentationSuspended {
+      startPlacementWatcher()
+      wake()
+    }
+    watchPresentation()
+    if notify && (presentationSuspended != wasSuspended || covered != wasCovered) { activityChanged() }
   }
 
-  private func startFollowing(now: CFTimeInterval) {
-    following = true
-    slideAlpha = window.alphaValue
-    slideFrameAt = now
-    fade()
+  private func applyDesktopFrame() {
+    let overlays = [window, dock.window, backgroundFog.window]
+    let belowFullScreen = fullScreenWindowOccludesFrame || (covered && window.behindFullScreenWindow)
+    // Leave the retained frame under the opaque video. WindowServer reveals
+    // it as the video shrinks, even before the next fullscreen geometry sample.
+    if belowFullScreen { overlays.forEach { $0.behindFullScreenWindow = true } }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if let layer = view.layer {
+      occlusionMask.apply(to: layer, bounds: CGRect(origin: .zero, size: screen.frame.size),
+        excluding: panelFrames, presentation: compositorFrame, pinnedAcrossSpaces: window.isPinnedAcrossSpaces)
+    }
+    dock.setDesktopFrame(compositorFrame)
+    backgroundFog.setDesktopFrame(compositorFrame)
+    CATransaction.commit()
+    if !belowFullScreen { overlays.forEach { $0.behindFullScreenWindow = false } }
   }
 
-  private func follow(now: CFTimeInterval) {
-    guard following else { return }
-    let dt = CGFloat(min(now - slideFrameAt, 0.05))
-    slideFrameAt = now
-    // Caught late in a quick swipe, the desktop is nearly in: the snow still comes in at its own pace.
-    let step = (slideGoal - slideAlpha) * min(1, dt / 0.08)
-    slideAlpha += min(max(step, -dt / Self.fadeOut), dt / Self.fadeIn)
-    guard !occluded, abs(window.alphaValue - slideAlpha) > 0.002 else { return }
-    window.alphaValue = slideAlpha
-    dock.window.alphaValue = slideAlpha
-    backgroundFog.window.alphaValue = slideAlpha
+  private func holdPresentationFrame() {
+    renderer.resetClock()
+    if let frameClock { frameClock.holdFrame() } else { view.isPaused = true }
   }
 
-  // Full-screen wakeup is driven by Space, application and occlusion notifications. No polling timer
-  // or display link remains running while a full-screen app completely covers this display.
-
-  /// Gone full screen, the window server hides the overlays for the move and shows them again once the app is in:
-  /// they vanish while hidden, so they come back already gone.
-  private func fade() {
-    guard !exiting else { return }
-    if following && !occluded {
-      alphaTarget = nil
+  private func watchPresentation() {
+    guard !asleep, presentationSuspended, !exiting else {
+      presentationTimer?.invalidate()
+      presentationTimer = nil
       return
     }
-    let out = covered || arriving || occluded
-    let target: CGFloat = out ? 0 : 1
-    if target != alphaTarget {
-      alphaTarget = target
-      gone = false
-      let duration = occluded ? 0 : covered && !arriving ? Self.giveWay : out ? Self.fadeOut : 0.25
-      fadeEndsAt = CACurrentMediaTime() + duration
-      NSAnimationContext.runAnimationGroup { context in
-        context.duration = duration
-        window.animator().alphaValue = target
-        dock.window.animator().alphaValue = target
-        backgroundFog.window.animator().alphaValue = target
-      }
-    }
-    finishFade()
+    let interval = presentation.needsFastSampling ? 1.0 / 60 : 0.10
+    if presentationTimer?.timeInterval == interval { return }
+    presentationTimer?.invalidate()
+    let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in self?.checkCovered() }
+    timer.tolerance = interval * 0.15
+    presentationTimer = timer
+    RunLoop.main.add(timer, forMode: .common)
   }
 
-  /// An animation may be lost, as on an overlay just put on screen: once the fade's time is up its end is set
-  /// outright, and under a full-screen app the snow is put to rest.
-  private func finishFade() {
-    DispatchQueue.main.asyncAfter(
-      deadline: .now() + max(0, fadeEndsAt - CACurrentMediaTime()) + 0.02
-    ) { [weak self] in
-      guard let self, !following, let target = alphaTarget, CACurrentMediaTime() >= fadeEndsAt
-      else { return }
-      if window.alphaValue != target || dock.window.alphaValue != target || backgroundFog.window.alphaValue != target {
-        window.alphaValue = target
-        dock.window.alphaValue = target
-        backgroundFog.window.alphaValue = target
-      }
-      guard covered, !leaving, !gone, target == 0 else { return }
-      gone = true
-      activityChanged()
-    }
-  }
+  func occlusionChanged() { checkCovered(notify: false) }
 
-  func occlusionChanged() {
-    let hidden =
-      !hasVisibleLayer
-      && (covered || arriving)
-    guard hidden != occluded else { return }
-    occluded = hidden
-    if hidden {
-      fade()
-    } else {
-      checkCovered()
-      if covered && !leaving, let shown = tracker.desktopShare(now: CACurrentMediaTime()), shown > 0
-      {
-        setLeaving(true)
-      }
-    }
+  func noteHorizontalSpaceGesture() {
+    guard !asleep else { return }
+    let now = CACurrentMediaTime()
+    presentation.hold(at: now, horizontal: true)
+    if !presentation.needsFastSampling { checkCovered(now: now) }
   }
 
   func spaceChanged() {
     Spaces.invalidate()
-    checkCovered()
-    renderer.spaceChanged()
+    let now = CACurrentMediaTime()
+    wallpaperNeedsRevalidation = true
+    presentation.hold(at: now)
+    checkCovered(now: now)
     light.invalidate()
-    reflection.invalidate()
-    watchWindows()
+    reflection.spaceChanged()
+    tracker.watchClosely(now: now)
     window.holdInPlace()
     dock.window.holdInPlace()
   }
 
   func windowGeometryChanged() {
     guard !asleep else { return }
-    if !covered {
-      if renderingPaused && renderer.frostAmount > 0.001 {
-        tracker.watchClosely(now: CACurrentMediaTime())
-        wake()
-      }
-      return
-    }
     let now = CACurrentMediaTime()
-    guard now - coveredGeometryCheck > 0.15 else { return }
-    coveredGeometryCheck = now
-    checkCovered()
-    activityChanged()
+    if now >= nextPresentationCheck { checkCovered(now: now) }
+    guard !presentationSuspended else { return }
+    if renderingPaused && renderer.frostAmount > 0.001 {
+      tracker.watchClosely(now: now)
+      wake()
+    }
   }
 
   func watchWindows() {
-    checkCovered()
-    tracker.watchClosely(now: CACurrentMediaTime())
+    let now = CACurrentMediaTime()
+    checkCovered(now: now)
+    tracker.watchClosely(now: now)
     if renderer.frostAmount > 0.001 { wake() }
-    for delay in [0.25, 0.75, 1.4] {
-      DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-        guard let self, !asleep else { return }
-        checkCovered()
-        activityChanged()
-      }
-    }
   }
 
   func close() {
     placementTimer?.invalidate()
+    presentationTimer?.invalidate()
+    environmentTimer?.invalidate()
+    wallpaperTimer?.invalidate()
+    cancelWallpaperWork()
     dockCapture.stop()
     reflection.stop()
     active = false

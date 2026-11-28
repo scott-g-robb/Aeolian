@@ -26,6 +26,7 @@ struct Sprite {
   /// How fast a leaf turns and tumbles, a second: it blurs over the exposure, as it moves.
   var turnSpeed: Float = 0
   var flipSpeed: Float = 0
+  var wallpaperDepth: Float = 1
 }
 
 /// A bit of something that crumbles into snow, such as a window: it keeps its colour for a moment while it falls.
@@ -418,6 +419,10 @@ final class SnowSimulation {
   private(set) var groundSpriteCount = 0
   private(set) var groundSpriteTop: Float = 0
 
+  static func driftingLeafDepth(_ depth: Float) -> Float {
+    0.10 + 0.90 * depth * depth
+  }
+
   func writeSprites(into buffer: UnsafeMutablePointer<Sprite>, capacity: Int) -> Int {
     var count = 0
     groundSpriteCount = 0
@@ -478,12 +483,15 @@ final class SnowSimulation {
         turnSpeed: flake.leaf != 0
           ? cos(flake.phase) * 0.6 * flake.swayRate
             + (botanicalStyle == 5 ? 36 + flake.leaf * 22 : flake.leaf - 0.5) : 0,
-        flipSpeed: flake.leaf != 0 ? tumbleSpeed(flake.leaf) : 0
+        flipSpeed: flake.leaf != 0 ? tumbleSpeed(flake.leaf) : 0,
+        wallpaperDepth: flake.leaf != 0 ? Self.driftingLeafDepth(flake.depth) : 0.19 + 0.81 * flake.depth
       )
       count += 1
     }
     for grain in grains where count < capacity && !grain.bulk {
       if autumn {
+        let rise = min(1, max(0, (grain.position.y - 26) / max(100, height * 0.36)))
+        let backdrop = Self.driftingLeafDepth(grain.seed.truncatingRemainder(dividingBy: 1))
         buffer[count] = Sprite(
           position: grain.position,
           velocity: grain.velocity,
@@ -494,7 +502,8 @@ final class SnowSimulation {
           turn: turn(of: grain),
           flip: tumble(grain.seed),
           turnSpeed: botanicalStyle == 5 ? 36 + grain.seed * 22 : (grain.seed - 0.5) * 9,
-          flipSpeed: tumbleSpeed(grain.seed)
+          flipSpeed: tumbleSpeed(grain.seed),
+          wallpaperDepth: 1 + (backdrop - 1) * rise
         )
       } else {
         buffer[count] = Sprite(
@@ -555,6 +564,7 @@ final class SnowSimulation {
 
   func spaceChanged() {
     spaceChangedAt = clock
+    slideWind = 0
     for entry in parking { dormant[entry.id] = entry.ledge }
     parking.removeAll()
   }
@@ -568,7 +578,7 @@ final class SnowSimulation {
 
   func updateWindows(
     _ surfaces: [WindowSurface], interval: Float, parked: Set<CGWindowID> = [],
-    elsewhere: Set<CGWindowID> = [], sliding: Bool = false
+    elsewhere: Set<CGWindowID> = [], sliding: Bool = false, restoresDesktop: Bool = false
   ) {
     leafBudget = nil
     var seen = Set<CGWindowID>()
@@ -593,6 +603,10 @@ final class SnowSimulation {
             for i in old.indices where i+shift >= 0 && i+shift < columns {rebased[i+shift]=old[i]}
             restore(ledge,left:left,top:top,columns:columns)
             ledge.replace(heights:rebased);ledge.drift=oldX-left
+          }
+        } else if restoresDesktop {
+          if ledge.origin != SIMD2(left, top) || columns != ledge.count {
+            restore(ledge, left: left, top: top, columns: columns)
           }
         } else if sliding && columns == ledge.count {
           pan(ledge, left: left, top: top, interval: interval)
@@ -628,7 +642,7 @@ final class SnowSimulation {
 
     for id in ledges.keys where !seen.contains(id) {
       guard let ledge = ledges.removeValue(forKey: id) else { continue }
-      if elsewhere.contains(id) {
+      if restoresDesktop || elsewhere.contains(id) {
         dormant[id] = ledge
       } else if !parked.contains(id) {
         shed(ledge, share: 1, velocity: ledge.trackVelocity + ledge.offsetVelocity)
@@ -1154,8 +1168,12 @@ final class SnowSimulation {
 
   private(set) var cursorEnabled=true
   func setCursorEnabled(_ enabled:Bool) {
-    guard cursorEnabled != enabled else {return};cursorEnabled=enabled
-    cursor=nil;cursorFrom=nil;cursorVelocity = .zero
+    guard cursorEnabled != enabled else { return }
+    cursorEnabled = enabled
+    resetCursor()
+  }
+  func resetCursor() {
+    cursor = nil; cursorFrom = nil; cursorVelocity = .zero
     for layer in heldLayers {layer.releaseSupport()};heldLayers.removeAll(keepingCapacity:true)
   }
   private func trackCursor(_ point: SIMD2<Float>, dt: Float) {

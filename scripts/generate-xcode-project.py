@@ -39,6 +39,9 @@ rm -rf "$resources/Sounds"
 cp -R -X "$SRCROOT/Resources/Sounds" "$resources/Sounds"
 rm -rf "$resources/Strings"
 cp -R -X "$SRCROOT/Sources/Aeolian/Strings" "$resources/Strings"
+rm -rf "$resources/DepthAnythingV2SmallF16P6.mlmodelc"
+xcrun coremlcompiler compile "$SRCROOT/Sources/Aeolian/Models/DepthAnythingV2SmallF16P6.mlpackage" "$resources"
+cp -X "$SRCROOT/Sources/Aeolian/Models/Apache-2.0.txt" "$resources/DepthAnything-LICENSE.txt"
 # Remove inherited download metadata only from our newly assembled build resources.
 /usr/bin/xattr -dr com.apple.quarantine "$resources"
 ''')

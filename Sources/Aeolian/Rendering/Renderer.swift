@@ -78,8 +78,25 @@ final class Renderer: NSObject, MTKViewDelegate {
     birthsBehindWindows = behind
     setScene(weather.scene, calm: calm)
   }
+  var wallpaperDepth: WallpaperDepth.Binding? {
+    didSet {
+      if oldValue?.texture !== wallpaperDepth?.texture { wallpaperArrived = CACurrentMediaTime() }
+    }
+  }
+  private var wallpaperArrived = 0.0
+  private let environmentRenderer: EnvironmentRenderer?
+  private var environment = EnvironmentState()
+  private var environmentLights: [AtmosphereLight] = []
+  private var lightningLight: AtmosphereLight?
+  var hasLiveEnvironment: Bool { weather.scene.environment != nil }
+  private var hasEnvironmentVisuals: Bool {
+    environmentRenderer != nil && (environment.hasBackground || (environment.hasCondensation && accumulatesOnWindows && !coverFrames.isEmpty)
+      || !environmentLights.isEmpty || lightningLight != nil)
+  }
+  var hasEnvironmentWork: Bool { hasEnvironmentVisuals || environment.event != nil }
   var optimizesHiddenLiquid=true
   var foregroundWindow: CGRect?
+  private(set) var presentationSuspended = false
   var cursorLocation: () -> SIMD2<Float> = { SIMD2(-10_000, -10_000) }
   var windowSurfaces: (CFTimeInterval) -> WindowUpdate? = { _ in nil }
   var sceneLight:
@@ -120,9 +137,15 @@ final class Renderer: NSObject, MTKViewDelegate {
     let t = Float(min(1,max(0,(CACurrentMediaTime()-heatSourceArrived)/0.6)))
     return t*t*(3-2*t)
   }
+  private var frostMoisture: Float {
+    guard weather.scene.environment?.observation.humidity != nil,
+      let humidity = (weather.dynamics ?? weather.scene.dynamics)?.humidity else { return 1 }
+    return min(1, max(0.12, (humidity - 0.30) / 0.58))
+  }
   var hasStaticFrost: Bool {
     frostState.amount > 0.001 && heatState.amount == 0 && !heatState.isRecovering && scenes.allSatisfy(\.isEmpty)
-      && frostState.isSettled(temperature: intensity == .off ? nil : weather.scene.surfaceTemperature)
+      && !hasEnvironmentWork
+      && frostState.isSettled(temperature: intensity == .off ? nil : weather.scene.surfaceTemperature, moisture: frostMoisture)
   }
   var holdStaticFrame: () -> Void = {}
   var fogCaptureTime: Double?
@@ -142,7 +165,7 @@ final class Renderer: NSObject, MTKViewDelegate {
   }
   var weather: WeatherSimulation { current.weather.simulation }
   var effect: WeatherEffect { current.effect }
-  var hasContent: Bool { frostState.amount > 0.001 || heatState.amount > 0.001 || scenes.contains { $0.hasContent } }
+  var hasContent: Bool { hasEnvironmentWork || frostState.amount > 0.001 || heatState.amount > 0.001 || scenes.contains { $0.hasContent } }
   var hasWater: Bool {
     scenes.contains {
       $0.weather.simulation.effect.hasWater && $0.weather.simulation.ownsWater
@@ -217,6 +240,11 @@ final class Renderer: NSObject, MTKViewDelegate {
   )
   private var pointer = SIMD2<Float>(-10_000, -10_000)
   private let epoch = CACurrentMediaTime()
+  private var animationTime: CFTimeInterval = 0
+  private var presentationMotion = DesktopMotionRate()
+  // Retain one submitted surface while masked, without a readback or a second render target.
+  private var lastPresentedDrawable: CAMetalDrawable?
+  var retainsPresentationFrame: Bool { lastPresentedDrawable != nil }
 
   init(device: MTLDevice, pixelFormat: MTLPixelFormat, simulation: SnowSimulation,
     inFlight: DispatchSemaphore = DispatchSemaphore(value: 2)) throws {
@@ -228,6 +256,8 @@ final class Renderer: NSObject, MTKViewDelegate {
     current = try EffectScene(
       effect: .snow, device: device, queue: queue, format: pixelFormat, simulation: simulation)
     scenes = [current]
+    do { environmentRenderer = try EnvironmentRenderer(device: device, format: pixelFormat) }
+    catch { environmentRenderer = nil; NSLog("Aeolian: environment shaders unavailable: \(error)") }
     // Compile before presentation starts, so the first fog/bloom frame does
     // not pay for Metal library/pipeline creation on the display callback.
     do { fogBloom = try FogBloom(device: device, format: pixelFormat) }
@@ -317,9 +347,17 @@ final class Renderer: NSObject, MTKViewDelegate {
     if current !== previous {
       current.weather.inheritSky(from: previous.weather)
     }
-    let wanted = [description.stacked, description.wildlife,
+    var wanted = [description.stacked, description.wildlife,
       description.fog > 0 && description.primary != .mist ? WeatherEffect.mist : nil,
       (description.celebration != nil || description.fireworks) && description.primary != .fireworks ? .fireworks : nil].compactMap { $0 }
+    if let observation = description.environment?.observation,
+      observation.precipitationRate < 0.22, observation.windSpeed < 34, observation.temperature > 5,
+      ![.storm, .lightning, .snow, .sleet, .hail].contains(description.primary), !wanted.contains(.birds) {
+      wanted.append(.birds)
+    }
+    for effect in WeatherEffect.seasonal where (description.companionMaterials[effect] ?? 0) > 0.04 && !wanted.contains(effect) {
+      wanted.append(effect)
+    }
     func needsReplacement(_ scene: EffectScene) -> Bool {
       !wanted.contains(scene.effect) || scene.dropsBehindWindows != (birthsBehindWindows && (scene.effect.usesSnowSimulation || scene.effect == .clouds))
     }
@@ -359,8 +397,10 @@ final class Renderer: NSObject, MTKViewDelegate {
     for overlay in overlays {
       var layer = WeatherScene(primary: overlay.effect)
       layer.dynamics = description.dynamics
+      layer.environment = description.environment
       layer.manualTemperature = description.manualTemperature
-      layer.strength = overlay.effect == .mist ? description.fog : description.overlayStrength
+      layer.strength = overlay.effect == .mist ? description.fog
+        : description.companionMaterials[overlay.effect] ?? description.overlayStrength
       layer.fog = overlay.effect == .mist ? description.fog : 0
       layer.includesSky = false
       layer.celebration = overlay.effect == .fireworks ? description.celebration : nil
@@ -398,11 +438,11 @@ final class Renderer: NSObject, MTKViewDelegate {
     for scene in scenes {
       scene.snow.simulation.updateWindows(
         onWindows ? update.surfaces : [], interval: update.interval, parked: update.parked,
-        elsewhere: update.elsewhere, sliding: update.sliding)
+        elsewhere: update.elsewhere, sliding: update.sliding, restoresDesktop: update.restoresDesktop && onWindows)
       scene.weather.simulation.updateWindows(
         update.surfaces, onWindows: onWindows, interval: update.interval, sliding: update.sliding,
-        elsewhere: update.elsewhere)
-      if update.slideVelocity != 0 {
+        elsewhere: update.elsewhere, restoresDesktop: update.restoresDesktop)
+      if !update.restoresDesktop && update.slideVelocity != 0 {
         scene.snow.simulation.spaceSlid(velocity: update.slideVelocity)
       }
     }
@@ -426,6 +466,7 @@ final class Renderer: NSObject, MTKViewDelegate {
   }
   func clear(direction: Float, calm: Bool) {
     frostState.clear()
+    environment.clear()
     heatState.clear()
     for scene in scenes {
       if scene.effect.usesSnowSimulation || scene.snow.simulation.hasSnow
@@ -437,19 +478,28 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
   }
   func spaceChanged() { for scene in scenes { scene.snow.simulation.spaceChanged() } }
+  func easePresentation(to rate: Float, at now: CFTimeInterval, duration: CFTimeInterval) {
+    presentationMotion.ease(to: rate, at: now, over: duration)
+  }
+  func presentationRate(at now: CFTimeInterval) -> Float { presentationMotion.rate(at: now) }
+  func setPresentationSuspended(_ suspended: Bool) { presentationSuspended = suspended }
   func resetClock() {
     lastTime = 0
     activity.resetCursor()
-    for scene in scenes { scene.weather.simulation.resetCursor() }
+    for scene in scenes {
+      scene.weather.simulation.resetCursor()
+      scene.snow.simulation.resetCursor()
+    }
   }
   func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
   static func fitDrawable(of view: MTKView) { resize(view, to: view.bounds.size) }
   private static func resize(_ view: MTKView, to size: CGSize) {
-    view.drawableSize = size
-    (view.layer as? CAMetalLayer)?.drawableSize = size
+    if view.drawableSize != size { view.drawableSize = size }
+    if let layer = view.layer as? CAMetalLayer, layer.drawableSize != size { layer.drawableSize = size }
   }
   func releaseFrames(of view: MTKView) {
+    lastPresentedDrawable = nil
     fogBloom?.reset()
     for scene in scenes {
       scene.weather.releaseBuffers()
@@ -491,7 +541,7 @@ final class Renderer: NSObject, MTKViewDelegate {
   }
 
   @discardableResult func draw(in view: MTKView, providedDrawable: CAMetalDrawable?) -> Bool {
-    guard providedDrawable != nil || view !== displayLinkedView else { return false }
+    guard !presentationSuspended, providedDrawable != nil || view !== displayLinkedView else { return false }
     // If another app is occupying the GPU, do not run capture/input/physics for
     // a frame that cannot be submitted. The next drawable integrates elapsed
     // time and the swept cursor normally; AppKit never waits on the GPU.
@@ -505,12 +555,15 @@ final class Renderer: NSObject, MTKViewDelegate {
       var measured = DebugMetrics.begin()
     #endif
     let now = CACurrentMediaTime()
-    if let update = windowSurfaces(now) { updateWindows(update, onWindows: accumulatesOnWindows) }
+    if let update = windowSurfaces(now), !presentationSuspended { updateWindows(update, onWindows: accumulatesOnWindows) }
+    guard !presentationSuspended else { return false }
     #if DEBUG
       measured = DebugMetrics.end("windows", since: measured)
     #endif
-    pointer = cursorLocation()
-    activity.observeCursor(pointer, size: SIMD2(simulation.width, simulation.height), now: now)
+    if presentationMotion.target != 0 {
+      pointer = cursorLocation()
+      activity.observeCursor(pointer, size: SIMD2(simulation.width, simulation.height), now: now)
+    }
     ambient = sceneLight(now)
     let profileInputEnd = profiling ? CACurrentMediaTime() : 0
     if profiling { profileInput += profileInputEnd - now }
@@ -528,12 +581,16 @@ final class Renderer: NSObject, MTKViewDelegate {
           "active:\(activity.isActive(now: now)) reason:\(activity.lastReason) screenshots:cached present:\(presentationFrameRate)"
       }
     #endif
-    let dt = lastTime > 0 ? Float(min(now - lastTime, 0.05)) : 1 / Float(nativeFrameRate)
+    let interval = lastTime > 0 ? Float(min(now - lastTime, 0.05)) : 1 / Float(nativeFrameRate)
     lastTime = now
-    step(dt: dt, cursor: pointer, now: now)
+    let dt = interval * presentationRate(at: now)
+    if dt > 0.0001 {
+      animationTime += Double(dt)
+      step(dt: dt, cursor: pointer, now: now, animationClock: epoch + animationTime)
+    }
     let profileSimulationEnd = profiling ? CACurrentMediaTime() : 0
     if profiling { profileSimulation += profileSimulationEnd - profileInputEnd }
-    if current.isEmpty && retiring.isEmpty && overlays.allSatisfy(\.isEmpty)
+    if current.isEmpty && retiring.isEmpty && overlays.allSatisfy(\.isEmpty) && !hasEnvironmentWork
       && frostState.amount == 0 && !frostState.isRecovering && heatState.amount == 0 && !heatState.isRecovering {
       rest()
       return false
@@ -561,8 +618,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     if let stamp = prepareReflection(command) { fogCaptureTime = stamp }
     encode(
       into: command, pass: pass, scale: Float(view.drawableSize.width / max(1, view.bounds.width)),
-      time: Float((now - epoch).truncatingRemainder(dividingBy: 1000)))
+      time: Float(animationTime.truncatingRemainder(dividingBy: 1000)))
     command.present(drawable)
+    lastPresentedDrawable = drawable
     let gpuProfile = profiling ? profileGPU : nil
     command.addCompletedHandler { [semaphore] finished in
       gpuProfile?.record(finished.gpuEndTime - finished.gpuStartTime)
@@ -582,17 +640,50 @@ final class Renderer: NSObject, MTKViewDelegate {
     return true
   }
 
+  func advanceEnvironment(now: Double, date: Date = Date()) {
+    let conditions = intensity == .off ? nil : weather.scene.environment
+    guard conditions != nil || hasEnvironmentWork else { return }
+    let ledges = accumulatesOnWindows && !birthsBehindWindows && coverFrames.contains { $0.z - $0.x > 120 }
+    let (ticked, started) = environment.advance(now: now, date: date, conditions: conditions, ledges: ledges,
+      calm: weather.reducedMotion, accumulates: weather.accumulates, protected: !accumulatesOnWindows)
+    if ticked, conditions != nil {
+      let velocity = abs(weather.wind + environment.windKick)
+      let density = min(1, Float(weather.particleCount) / 1800)
+      let sound = min(1, max(0, (velocity - 19) / 125) + density * 0.18)
+      soundEvent(EffectSoundEvent(kind: .environmentAir, strength: sound))
+    }
+    guard let event = started else { return }
+    if event.kind == .flock || event.kind == .birdsRest {
+      let birds = overlays.first { $0.effect == .birds } ?? (current.effect == .birds ? current : nil)
+      birds?.weather.simulation.flockEvent(rest: event.kind == .birdsRest,
+        migration: environment.sample.migration > event.seed, intensity: event.intensity)
+    } else if event.kind == .butterflyRest {
+      overlays.first { $0.effect == .butterflies }?.weather.simulation.restButterfly(event: event)
+    }
+  }
+
   /// Shared native-rate step, also used for isolated simulation and rendering measurements.
-  func step(dt: Float, cursor: SIMD2<Float>, now: Double) {
+  func step(dt: Float, cursor: SIMD2<Float>, now: Double, animationClock: Double? = nil) {
+    guard !presentationSuspended else { return }
+    advanceEnvironment(now: now)
     let temperature = intensity == .off ? nil : weather.scene.surfaceTemperature
-    frostState.step(temperature: temperature, dt: dt)
+    frostState.step(temperature: temperature, dt: dt, moisture: frostMoisture)
     heatState.step(temperature: temperature, dt: dt, permitted: weather.scene.permitsHeat)
     let climate = weather.dynamics ?? weather.scene.dynamics
-    let fieldWind=climate?.wind(at:weather.elapsed) ?? weather.wind
-    let hasAirflow=climate != nil || abs(fieldWind)>0.01
+    let fieldWind = (climate?.wind(at: weather.elapsed) ?? weather.wind) + environment.windKick
+    let vortex: SIMD4<Float>
+    if let event = environment.event, event.kind == .vortex {
+      vortex = SIMD4(weather.size.x * (0.27 + event.seed * 0.46), weather.size.y * 0.21,
+        min(245, weather.size.x * 0.19), event.intensity * event.envelope * 225)
+    } else { vortex = .zero }
+    let hasAirflow = climate != nil || abs(fieldWind) > 0.01 || vortex.w != 0
     if hasAirflow {
-      airflow.update(size:weather.size,windows:coverFrames,wind:fieldWind,
-        turbulence:climate?.turbulence ?? abs(fieldWind)*0.12,time:now)
+      airflow.update(size: weather.size, windows: coverFrames, wind: fieldWind,
+        turbulence: (climate?.turbulence ?? abs(fieldWind)*0.12) + abs(environment.windKick)*0.18,
+        time: animationClock ?? now, vortex: vortex)
+    }
+    if hasLiveEnvironment || hasEnvironmentWork {
+      environment.transport(dt: dt, wind: fieldWind, calm: weather.reducedMotion)
     }
     let contact=cursor+SIMD2<Float>(4,-8)
     let overWindow=coverFrames.contains {contact.x>$0.x && contact.x<$0.z && contact.y>$0.y && contact.y<$0.w}
@@ -607,9 +698,30 @@ final class Renderer: NSObject, MTKViewDelegate {
     // Step water first, then let every drifting layer collide with the same live or drying puddles.
     for scene in scenes {
       scene.weather.simulation.airflow = hasAirflow ? airflow : nil
+      scene.weather.simulation.usesWallpaperDepth = wallpaperDepth != nil
+      scene.weather.simulation.environmentalWind = environment.windKick
+      scene.weather.simulation.localEvaporation = weather.scene.environment == nil ? nil : climate?.evaporation
       scene.weather.simulation.step(dt: dt, cursor: cursor)
     }
-    let blasts=scenes.flatMap { $0.weather.simulation.takeFireworkImpulses() }
+    for i in environmentLights.indices { environmentLights[i].strength *= exp(-dt * 2.65) }
+    if !environmentLights.isEmpty { environmentLights.removeAll { $0.strength < 0.015 } }
+    lightningLight = nil
+    for scene in scenes {
+      let weather = scene.weather.simulation
+      if weather.flash > 0.01, let target = weather.lastStrikeTarget {
+        lightningLight = AtmosphereLight(point: SIMD2(target.x, max(130, simulation.height * 0.55)),
+          radius: min(430, simulation.width * 0.39), strength: weather.flash * 0.85, color: SIMD3(0.67, 0.78, 1))
+      }
+    }
+    for scene in scenes {
+      let lights = scene.weather.simulation.takeFireworkLights()
+      if !lights.isEmpty {
+        let overflow = max(0, environmentLights.count + lights.count - 16)
+        if overflow > 0 { environmentLights.removeFirst(min(environmentLights.count, overflow)) }
+        environmentLights.append(contentsOf: lights.suffix(16))
+      }
+    }
+    let blasts = scenes.flatMap { $0.weather.simulation.takeFireworkImpulses() }
     for blast in blasts {
       for scene in scenes {
         scene.weather.simulation.applyFireworkImpulse(blast)
@@ -625,10 +737,11 @@ final class Renderer: NSObject, MTKViewDelegate {
       let snow = scene.snow.simulation
       let weather = scene.weather.simulation
       if let dynamics = weather.dynamics ?? weather.scene.dynamics {
-        snow.weatherWind = dynamics.wind(at: weather.elapsed)
+        snow.weatherWind = dynamics.wind(at: weather.elapsed) + environment.windKick
         snow.weatherStrength =
-          scene.effect == .snow ? dynamics.precipitationStrength : weather.scene.strength
-        snow.meltScale = scene.effect == .snow ? max(0.15, min(3, (dynamics.feelsLike + 3) / 8)) : 1
+          scene.effect == .snow ? dynamics.precipitationStrength : weather.layerStrength
+        let degrees = climate?.temperature ?? dynamics.temperature
+        snow.meltScale = scene.effect == .snow ? max(0.08, min(3, (degrees + 3) / 8)) : 1
       } else {
         snow.weatherStrength = 1
         snow.meltScale = 1
@@ -653,12 +766,31 @@ final class Renderer: NSObject, MTKViewDelegate {
     // A temporarily unavailable background drawable must never reroute glow
     // into the foreground and filter the user's desktop objects.
     let separatesBackground = backgroundFogOverlay != nil || backgroundPass != nil
-    for scene in layers { scene.weather.prepare(light: ambient.light, command: command) }
+    let depthBlend = Float(min(1, max(0, (CACurrentMediaTime() - wallpaperArrived) / 0.30)))
+    environmentRenderer?.wallpaper = wallpaperDepth
+    environmentRenderer?.depthBlend = depthBlend
+    if hasLiveEnvironment {
+      let seasonalLight = environment.sample.sky.light
+      ambient.light = seasonalLight
+      let moon = environment.gains[3] * environment.sample.sky.moonIllumination
+      ambient.rim = SIMD4(0.69, 0.83, 1, moon * 0.15)
+    }
+    let surfaceGlow = min(0.33, (lightningLight?.strength ?? 0) * 0.5
+      + environmentLights.reduce(Float.zero) { max($0, $1.strength) } * 0.35)
+    for scene in layers {
+      scene.weather.wallpaperDepth = wallpaperDepth
+      scene.weather.wallpaperBlend = depthBlend
+      scene.snow.wallpaperDepth = wallpaperDepth
+      scene.snow.wallpaperBlend = depthBlend
+      scene.weather.environmentGlow = surfaceGlow
+      scene.weather.prepare(light: ambient.light, command: command)
+    }
     var scenePass = pass
     var blooming = false
     let needsScene = !separatesBackground || layers.contains {
       $0.weather.hasForegroundContent || $0.snow.simulation.spriteCount > 0 || $0.snow.simulation.hasSnow
     } || frostState.amount > 0.001 || heatState.amount > 0.001
+      || ((environment.hasCondensation || !environmentLights.isEmpty) && !coverFrames.isEmpty)
     if hasFog, fogBloomTexture != nil, !bloomUnavailable,
       let target = pass.colorAttachments[0].texture {
       if fogBloom == nil {
@@ -680,11 +812,11 @@ final class Renderer: NSObject, MTKViewDelegate {
       clip(encoder, width: target.width, height: target.height)
     }
     let decoration=decorationFade.snapshot(now:CACurrentMediaTime())
+    if (frostState.amount > 0.001 || !environmentLights.isEmpty) && frost == nil && !frostUnavailable {
+      do { frost = try WindowFrost(device: device, format: format) }
+      catch { frostUnavailable = true; NSLog("Aeolian: window edge shaders unavailable: \(error)") }
+    }
     if frostState.amount > 0.001 {
-      if frost == nil && !frostUnavailable {
-        do { frost = try WindowFrost(device: device, format: format) }
-        catch { frostUnavailable = true; NSLog("Aeolian: frost unavailable: \(error)") }
-      }
       frost?.encode(with: encoder, size: SIMD2(simulation.width, simulation.height),
         amount: frostState.amount, frames: decoration.frames, ids: decoration.ids,
         opacities: decoration.ids.enumerated().map { index,id in
@@ -713,13 +845,31 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
     drawAtmosphere(layers, with: encoder, scale: scale, time: time,
       placement: separatesBackground ? .foreground : .all)
+    if !separatesBackground { drawEnvironment(with: encoder) }
+    if environment.hasCondensation && accumulatesOnWindows && !birthsBehindWindows {
+      var u = environmentUniforms()
+      for i in 0..<min(5, decoration.frames.count) {
+        let frame = decoration.frames[i]
+        guard frame.z - frame.x > 154, frame.w - frame.y > 55 else { continue }
+        u.region = frame
+        u.seed = Float(decoration.ids[i] % 2048)
+        environmentRenderer?.encode(.condensation, gain: environment.condensation * decoration.opacities[i] * 0.72,
+          with: encoder, uniforms: u, saver: budget != .full)
+      }
+    }
+    if !environmentLights.isEmpty {
+      frost?.encodeFireworkGlow(with: encoder, size: SIMD2(simulation.width, simulation.height),
+        frames: decoration.frames, opacities: decoration.opacities, lights: environmentLights)
+    }
     encoder.endEncoding()
     let hasBackground = layers.contains { $0.weather.hasBackgroundAtmosphere
       || ($0.dropsBehindWindows && ($0.snow.simulation.spriteCount > 0 || $0.snow.simulation.hasSnow)) }
+      || (environmentRenderer != nil && (environment.hasBackground || !environmentLights.isEmpty || lightningLight != nil))
     let backgroundFrame = hasBackground ? backgroundFogOverlay?.nextFrame(reaching: CGFloat(simulation.height)) : nil
     let nativeBackgroundPass = backgroundPass ?? backgroundFrame?.pass
     if let nativeBackgroundPass, let background = command.makeRenderCommandEncoder(descriptor: nativeBackgroundPass) {
       drawOnExposedDesktop(background, pass: nativeBackgroundPass) {
+        drawEnvironment(with: background)
         for scene in layers {
           scene.weather.encodeAtmosphere(with: background, includeGround: true, placement: .nativeBackground)
           if scene.dropsBehindWindows { scene.snow.encodePrepared(with: background, includeGround: dockOverlay == nil) }
@@ -752,7 +902,10 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
       }
     }
-    if let backgroundFrame { command.present(backgroundFrame.drawable); backgroundDrawn = true }
+    if let backgroundFrame {
+      backgroundFogOverlay?.present(backgroundFrame.drawable, into: command)
+      backgroundDrawn = true
+    }
     else if !hasBackground { clearBackground(into: command) }
     encodeDock(layers, into: command, time: time)
   }
@@ -806,7 +959,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             scale: Float(frame.drawable.texture.width) / max(1, simulation.width))
         }
         ground.endEncoding()
-        command.present(frame.drawable)
+        dockOverlay.present(frame.drawable, into: command)
         dockDrawn = true
       } else if top <= 0.02 && dockDrawn {
         // Drawable starvation is a missed presentation, not an empty scene.
@@ -831,6 +984,62 @@ final class Renderer: NSObject, MTKViewDelegate {
       }
     }
   }
+  private func environmentUniforms() -> EnvironmentRenderer.Uniforms {
+    let sky = environment.sample.sky
+    let event = environment.event
+    let cursor = birthsBehindWindows ? SIMD2<Float>(-10_000, -10_000) : pointer
+    return EnvironmentRenderer.Uniforms(
+      viewport: SIMD4(simulation.width, simulation.height, environment.clock, min(contentTop, simulation.height)),
+      motion: SIMD4(cursor.x, cursor.y, environment.windTravel, 0),
+      sun: SIMD4(sky.sunX, sky.day, sky.twilight, sky.phase),
+      moon: SIMD4(sky.moonX, sky.moonY, sky.moonIllumination, (weather.scene.environment?.observation.latitude ?? 45) < 0 ? -1 : 1),
+      event: SIMD4(event?.age ?? 0, event?.duration ?? 0, event?.seed ?? 0, event?.intensity ?? 0))
+  }
+
+  private func drawEnvironment(with encoder: MTLRenderCommandEncoder) {
+    guard let environmentRenderer, environment.hasBackground || !environmentLights.isEmpty || lightningLight != nil else { return }
+    var u = environmentUniforms()
+    #if arch(x86_64)
+    let saver = true
+    #else
+    let saver = budget != .full || weather.reducedMotion
+    #endif
+    let event = environment.event
+    let envelope = event.map { $0.intensity * $0.envelope } ?? 0
+    for index in environment.gains.indices {
+      guard let layer = EnvironmentLayer(rawValue: UInt32(index)) else { continue }
+      var gain = environment.gains[index]
+      if layer == .mist && event?.kind == .mistBank { gain += envelope * 0.61 }
+      if layer == .shafts {
+        gain *= 0.45 + 0.53 * environment.sample.sky.twilight
+        if event?.kind == .sunBreak { gain += envelope * 0.84 }
+      }
+      if layer == .fireflies && weather.scene.wildlife == .fireflies { continue }
+      environmentRenderer.encode(layer, gain: gain, with: encoder, uniforms: u, saver: saver)
+    }
+    if let event {
+      let layer: EnvironmentLayer? = switch event.kind {
+      case .meteor: .meteor
+      case .meteorShower: .meteorShower
+      case .aurora: .aurora
+      default: nil
+      }
+      if let layer {
+        u.seed = event.seed * 4096
+        environmentRenderer.encode(layer, gain: layer == .aurora ? envelope * 0.82 : event.intensity,
+          with: encoder, uniforms: u, saver: saver)
+      }
+    }
+    for light in environmentLights { draw(light) }
+    if let lightningLight { draw(lightningLight) }
+
+    func draw(_ light: AtmosphereLight) {
+      u.region = SIMD4(light.point.x, light.point.y, light.radius, 0)
+      u.color = SIMD4(light.color, 1)
+      environmentRenderer.encode(.flash, gain: light.strength, with: encoder, uniforms: u, saver: saver)
+    }
+  }
+
   private func clip(_ encoder: MTLRenderCommandEncoder, width: Int, height: Int) {
     let top = min(simulation.height, max(0, contentTop))
     let inset = min(

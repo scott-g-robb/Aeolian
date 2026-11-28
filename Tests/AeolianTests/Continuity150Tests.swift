@@ -123,6 +123,10 @@ final class Continuity150Tests: XCTestCase {
     _ = NSApplication.shared
     let screen = try XCTUnwrap(NSScreen.main)
     let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
+    let workingArea = screen.visibleFrame
+    let maximizedBounds = CGRect(x: workingArea.minX, y: primaryHeight-workingArea.maxY,
+      width: workingArea.width, height: min(workingArea.height, workingArea.maxY-screen.frame.minY-12))
     var bounds = CGRect(x: screen.frame.minX+80, y: 100, width: 500, height: 350)
     var shown = true
     let tracker = WindowTracker(windowList: { _ in
@@ -132,7 +136,8 @@ final class Continuity150Tests: XCTestCase {
         kCGWindowAlpha as String: 1, kCGWindowIsOnscreen as String: true,
         kCGWindowBounds as String: bounds.dictionaryRepresentation]] as CFArray
     })
-    let overlay = try XCTUnwrap(ScreenSnow(screen: screen, device: device, tracker: tracker, snowOnWindows: { true }))
+    let overlay = try XCTUnwrap(ScreenSnow(screen: screen, device: device, tracker: tracker,
+      fullScreenSpaceShowing: { _ in false }, snowOnWindows: { true }))
     defer { overlay.close() }
     overlay.setReflections(false); overlay.setFogBloom(false); overlay.setBehindWindows(false)
     let mainLevel = overlay.window.level, dockLevel = overlay.dock.window.level
@@ -140,14 +145,13 @@ final class Continuity150Tests: XCTestCase {
       overlay.setScene(WeatherScene(primary: effect)); overlay.setIntensity(.steady)
       for stage in 0..<4 {
         shown = stage != 1
-        bounds = stage == 2 ? CGRect(x: screen.frame.minX, y: 24,
-          width: screen.frame.width, height: screen.frame.height-24)
+        bounds = stage == 2 ? maximizedBounds
           : CGRect(x: screen.frame.minX+80, y: 100, width: 500, height: 350)
         tracker.watchClosely(now: CACurrentMediaTime())
         RunLoop.main.run(until: Date().addingTimeInterval(0.035))
         XCTAssertEqual(overlay.window.level, mainLevel, "\(effect): minimize/restore/zoom changes no depth")
         let localFrame = CGRect(x: bounds.minX-screen.frame.minX,
-          y: (NSScreen.screens.first?.frame.height ?? screen.frame.height)-bounds.maxY-screen.frame.minY,
+          y: primaryHeight-bounds.maxY-screen.frame.minY,
           width: bounds.width, height: bounds.height)
         let maximized = shown && WindowCoverage.hasMaximizedWindow(screen: CGRect(origin: .zero, size: screen.frame.size),
           top: screen.visibleFrame.maxY-screen.frame.minY, windows: [localFrame])

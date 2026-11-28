@@ -8,16 +8,22 @@ enum InterfaceAppearance: String, CaseIterable {
   var scheme: ColorScheme? { self == .system ? nil : self == .dark ? .dark : .light }
 }
 enum InterfaceAccent: String, CaseIterable {
-  case blue, teal, green, orange, pink, purple, custom
-  var title: String { self == .custom ? "Custom colour":rawValue.capitalized }
+  case blue, green, orange, pink, purple, system, custom
+  var title: String {
+    switch self {
+    case .system: "Match macOS accent"
+    case .custom: "Custom colour"
+    default: rawValue.capitalized
+    }
+  }
   var color: NSColor {
     switch self {
     case .blue: return .systemBlue
-    case .teal: return .systemTeal
     case .green: return .systemGreen
     case .orange: return .systemOrange
     case .pink: return .systemPink
     case .purple: return .systemPurple
+    case .system: return .controlAccentColor
     case .custom: return Preferences.customAccentColor
     }
   }
@@ -38,7 +44,10 @@ extension Preferences {
     set {UserDefaults.standard.set(newValue.rawValue,forKey:"interfaceAppearance")}
   }
   static var interfaceAccent: InterfaceAccent {
-    get {UserDefaults.standard.string(forKey:"interfaceAccent").flatMap(InterfaceAccent.init(rawValue:)) ?? .blue}
+    get {
+      let saved = UserDefaults.standard.string(forKey: "interfaceAccent")
+      return saved == "teal" ? .system : saved.flatMap(InterfaceAccent.init(rawValue:)) ?? .blue
+    }
     set {UserDefaults.standard.set(newValue.rawValue,forKey:"interfaceAccent")}
   }
 }
@@ -79,6 +88,7 @@ final class QuickCustomisationView: NSView, NSPopoverDelegate {
   private let birthdayDay = NSPopUpButton()
   private let audio = NSPopUpButton()
   private let language = NSPopUpButton()
+  private let wallpaperDepth = NSSwitch()
   var languageChanged: () -> Void = {}
   private var swatches: [AccentSwatch] = []
   private var colourPopover:NSPopover?
@@ -86,7 +96,7 @@ final class QuickCustomisationView: NSView, NSPopoverDelegate {
   override init(frame:NSRect) {
     super.init(frame:frame)
     userInterfaceLayoutDirection = AppLanguage.current.direction
-    let stack=NSStackView();stack.orientation = .vertical;stack.spacing=9;stack.alignment = .leading
+    let stack=NSStackView();stack.orientation = .vertical;stack.spacing=5;stack.alignment = .leading
     stack.translatesAutoresizingMaskIntoConstraints=false;addSubview(stack)
     NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:leadingAnchor),stack.trailingAnchor.constraint(equalTo:trailingAnchor),
       stack.topAnchor.constraint(equalTo:topAnchor),stack.bottomAnchor.constraint(equalTo:bottomAnchor)])
@@ -111,6 +121,13 @@ final class QuickCustomisationView: NSView, NSPopoverDelegate {
       colors.addArrangedSubview(button);swatches.append(button)
     }
     row("Accent colour",colors)
+    wallpaperDepth.target = self
+    wallpaperDepth.action = #selector(depthChanged)
+    wallpaperDepth.setAccessibilityLabel(L("Wallpaper depth"))
+    wallpaperDepth.toolTip = L("Let effects pass in front of and behind features in your wallpaper.")
+    row("Wallpaper depth", wallpaperDepth)
+    NotificationCenter.default.addObserver(self, selector: #selector(refreshWallpaperDepth(_:)),
+      name: .aeolianWallpaperDepthChanged, object: nil)
     let divider=NSBox();divider.boxType = .separator;stack.addArrangedSubview(divider)
     divider.widthAnchor.constraint(equalTo:stack.widthAnchor).isActive=true
     picker(preset,["Metric","Imperial","Custom combination"],1);row("Measurements",preset)
@@ -139,7 +156,14 @@ final class QuickCustomisationView: NSView, NSPopoverDelegate {
     refresh()
   }
   required init?(coder:NSCoder){nil}
+  @objc private func depthChanged() { Preferences.wallpaperDepthEnabled = wallpaperDepth.state == .on }
+
+  @objc private func refreshWallpaperDepth(_ notification: Notification? = nil) {
+    wallpaperDepth.state = Preferences.wallpaperDepthEnabled ? .on : .off
+  }
+
   private func refresh() {
+    refreshWallpaperDepth()
     language.selectItem(at: AppLanguage.allCases.firstIndex(where: { $0.rawValue == AppLanguage.selection }).map { $0+1 } ?? 0)
     appearancePicker.selectItem(at:InterfaceAppearance.allCases.firstIndex(of:Preferences.interfaceAppearance) ?? 0)
     let u=Preferences.displayUnits,base=Preferences.weatherUnits
@@ -193,10 +217,15 @@ final class QuickCustomisationView: NSView, NSPopoverDelegate {
       if colourPopover?.isShown == true {closeColourPanel();return}
       let picker=AccentColourPicker(colour:Preferences.customAccentColor)
       picker.changed={ [weak self] colour in
-        guard let self else{return};Preferences.customAccentColor=colour;refresh();AeolianAppearance.shared.apply()
+        guard self != nil else { return }
+        Preferences.customAccentColor = colour
+        AeolianAppearance.shared.apply()
       }
       let controller=NSViewController();controller.view=picker
       let popover=NSPopover();popover.behavior = .transient;popover.animates=true;popover.delegate=self
+      picker.samplingChanged = { [weak popover] sampling in
+        popover?.behavior = sampling ? .applicationDefined : .transient
+      }
       popover.contentViewController=controller;popover.contentSize=picker.frame.size;colourPopover=popover
       popover.show(relativeTo:sender.bounds,of:sender,preferredEdge:.minY)
     } else {closeColourPanel()}
@@ -222,6 +251,10 @@ private final class AccentSwatch:NSButton {
     if accent == .custom {
       NSGradient(colors:[.systemRed,.systemOrange,.systemYellow,.systemGreen,.systemCyan,.systemBlue,.systemPurple])?.draw(in:circle,angle:0)
     } else {accent.color.setFill();circle.fill()}
+    if accent == .system, let symbol = NSImage(systemSymbolName: "apple.logo", accessibilityDescription: nil) {
+      let image = symbol.withSymbolConfiguration(.init(pointSize: 9, weight: .medium, scale: .small)) ?? symbol
+      image.draw(in: bounds.insetBy(dx: 9, dy: 9), from: .zero, operation: .sourceOver, fraction: 0.78)
+    }
     if Preferences.interfaceAccent == accent {
       NSColor.labelColor.withAlphaComponent(0.7).setStroke()
       let ring=NSBezierPath(ovalIn:bounds.insetBy(dx:1.5,dy:2.5));ring.lineWidth=1.5;ring.stroke()

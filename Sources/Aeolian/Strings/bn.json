@@ -376,5 +376,15 @@
   "Your atmospheres": "আপনার পরিবেশসমূহ",
   "Your own little world.": "আপনার নিজের ছোট বিশ্ব।",
   "Your recording app chooses which audio to capture. Mute Aeolian here for a silent recording.": "আপনার রেকর্ডিং অ্যাপ্লিকেশন কোন অডিও ফ্যাক্টর করতে নির্বাচন করে. একটি শান্ত রেকর্ডিং জন্য এখানে Mute Aeolian।",
-  "macOS could not verify this update for opening. Your current Aeolian is unchanged. Please try again when a notarized release is available.": "macOS এই আপডেটটি খোলা করার জন্য সত্যিই সত্যিই করতে পারেনি. আপনার বর্তমান Aeolian অসম্ভব. একটি notarised release পাওয়া যায় পরে আবার চেষ্টা করুন."
+  "macOS could not verify this update for opening. Your current Aeolian is unchanged. Please try again when a notarized release is available.": "macOS এই আপডেটটি খোলা করার জন্য সত্যিই সত্যিই করতে পারেনি. আপনার বর্তমান Aeolian অসম্ভব. একটি notarised release পাওয়া যায় পরে আবার চেষ্টা করুন.",
+  "Environment Mode": "পরিবেশ মোড",
+  "Realistic": "বাস্তবসম্মত",
+  "Immersive": "নিমগ্ন",
+  "Follow local conditions with occasional natural events.": "মাঝেমধ্যে প্রাকৃতিক ঘটনা সহ স্থানীয় আবহাওয়া অনুসরণ করে।",
+  "Follow local conditions with richer atmosphere and more frequent natural events.": "সমৃদ্ধ পরিবেশ ও আরও ঘন ঘন প্রাকৃতিক ঘটনার সঙ্গে স্থানীয় আবহাওয়া অনুসরণ করে।",
+  "Wallpaper depth": "ওয়ালপেপারের গভীরতা",
+  "Let effects pass in front of and behind features in your wallpaper.": "ওয়ালপেপারের উপাদানগুলোর সামনে ও পেছন দিয়ে প্রভাবগুলো যেতে দিন।",
+  "Match macOS accent": "macOS-এর অ্যাকসেন্ট রং অনুসরণ করুন",
+  "Pick a colour from the screen": "পর্দা থেকে একটি রং বেছে নিন",
+  "Colour preview": "রঙের পূর্বরূপ"
 }

@@ -32,7 +32,6 @@ final class WeatherMenuCard: NSView {
     headline.alignment = .centerY
     headline.spacing = 14
     icon.imageScaling = .scaleProportionallyUpOrDown
-    icon.contentTintColor = .controlAccentColor
     icon.widthAnchor.constraint(equalToConstant: 42).isActive = true
     icon.heightAnchor.constraint(equalToConstant: 42).isActive = true
     alerts.orientation = .vertical
@@ -67,6 +66,7 @@ final class WeatherMenuCard: NSView {
   func update(
     reading: WeatherSnapshot?, place: String, detail: String, status: String, live: Bool = false
   ) {
+    icon.contentTintColor = AeolianAppearance.accent
     location.stringValue = place
     location.toolTip = detail
     for view in alerts.arrangedSubviews { alerts.removeArrangedSubview(view); view.removeFromSuperview() }

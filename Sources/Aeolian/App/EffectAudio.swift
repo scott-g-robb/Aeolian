@@ -15,7 +15,7 @@ extension Preferences {
 }
 
 struct EffectSoundEvent {
-  enum Kind:Equatable {case launch,burst,crackle,thunder,rainActivity,rainImpact,waterImpact,waterSplash}
+  enum Kind:Equatable {case launch,burst,crackle,thunder,environmentAir,rainActivity,rainImpact,waterImpact,waterSplash}
   var kind: Kind
   var strength: Float = 1
   var pan: Float = 0
@@ -46,7 +46,7 @@ enum EffectSoundDesign {
       EffectSoundCue(asset:name,gain:gain*strength,rate:Float(0.965+random()*0.07),pan:pan,delay:delay)
     }
     switch event.kind {
-    case .rainActivity:return []
+    case .rainActivity, .environmentAir: return []
     case .launch:
       let first=random()<0.5 ? "FireworkFlight":"FireworkFlight2"
       return [cue(first,first == "FireworkFlight" ? 0.055 : 0.065)]
@@ -133,6 +133,9 @@ final class EffectAudio {
   private var rainEnabled=false
   private var rainMix=RainMixProfile(scene:WeatherScene(primary:.none),intensity:.off)
   private var lastRainAt:Double = -100
+  private var airEnabled = false
+  private var airStrength: Float = 0
+  private var airAt: Double = -.infinity
   var rainVoices:Int {rainfall?.voiceCount ?? 0}
   var splashVoices:Int {voices.suffix(4).filter{$0.until>0}.count}
   var launchVoices:Int {voices.count==12 ? voices[6..<8].filter{$0.until>0}.count:0}
@@ -157,6 +160,8 @@ final class EffectAudio {
   private func setSceneNow(_ scene:WeatherScene,intensity:Snowfall) {
     rainEnabled=scene.primary.hasWater && intensity != .off && scene.dynamics?.precipitationRate != 0
     rainMix=RainMixProfile(scene:scene,intensity:intensity)
+    airEnabled = scene.environment != nil && intensity != .off
+    if !airEnabled { airStrength = 0; rainfall?.wind(0) }
     if !rainEnabled {rainfall?.control(ambient:0,enabled:false)}
     preferencesNow()
   }
@@ -185,11 +190,21 @@ final class EffectAudio {
     engine.reset();engine.mainMixerNode.outputVolume=0
     rainfall?.reset();rainRate.reset();lastLaunch = -.infinity;lastSplash = -.infinity
     lastDrop = -.infinity;lastLoudSplash = -.infinity;quietRainUntil = -.infinity
+    airStrength = 0; airAt = -.infinity
   }
   func receive(_ event:EffectSoundEvent,now:Double=CACurrentMediaTime()) {control {self.receiveNow(event,now:now)}}
   private func receiveNow(_ event:EffectSoundEvent,now:Double) {
     receivedEvents += 1
     guard permitted else {return}
+    if event.kind == .environmentAir {
+      guard airEnabled else { return }
+      airStrength = event.strength
+      airAt = now
+      guard airStrength > 0.007 || engine.isRunning else { return }
+      ensureTimer()
+      if !engine.isRunning { tickNow(now: now) }
+      return
+    }
     if event.kind == .rainActivity {
       guard rainEnabled else {return};rainRate.observe(event.hitCount);lastRainAt=now
       ensureTimer();if !engine.isRunning {tickNow(now:now)};return
@@ -261,6 +276,8 @@ final class EffectAudio {
     do {
       try configure()
       engine.mainMixerNode.outputVolume=outputGain
+      let wind = airEnabled && now - airAt < 1.8 ? airStrength : 0
+      rainfall?.wind(wind)
       rainfall?.control(ambient:rainRate.step(now:now,enabled:rainEnabled)*rainMix.ambient,enabled:rainEnabled)
       if !engine.isRunning {try engine.start()}
       let due=pending.filter{$0.at<=now};pending.removeAll{$0.at<=now}
@@ -284,7 +301,7 @@ final class EffectAudio {
         voice.until=now+Double(buffer.frameLength)/buffer.format.sampleRate/Double(item.cue.rate)+0.05
       }
       rainfall?.mix(softness:1-rainMix.weight,duck:now<quietRainUntil ? 0.57:0)
-      audible=voices.contains{$0.until>now} || !pending.isEmpty || rainfall?.active == true || (rainEnabled && (now-lastRainAt<1.5 || rainRate.perSecond>0.01))
+      audible=wind>0.007 || voices.contains{$0.until>now} || !pending.isEmpty || rainfall?.active == true || (rainEnabled && (now-lastRainAt<1.5 || rainRate.perSecond>0.01))
       if !audible {engine.pause();timer?.cancel();timer=nil}
     } catch {failed=true;stopNow();NSLog("Aeolian: effect audio unavailable: %@",error.localizedDescription)}
   }

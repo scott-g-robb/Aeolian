@@ -376,5 +376,15 @@
   "Your atmospheres": "你的氛围",
   "Your own little world.": "你的小世界",
   "Your recording app chooses which audio to capture. Mute Aeolian here for a silent recording.": "您的录音应用程序选择哪个音频要拍摄. 这里为一个沉默的录音而Mute Aeolian。",
-  "macOS could not verify this update for opening. Your current Aeolian is unchanged. Please try again when a notarized release is available.": "macOS 无法验证此更新,以便打开. 您的现行 Aeolian 已不变. 请在发布时再次尝试。"
+  "macOS could not verify this update for opening. Your current Aeolian is unchanged. Please try again when a notarized release is available.": "macOS 无法验证此更新,以便打开. 您的现行 Aeolian 已不变. 请在发布时再次尝试。",
+  "Environment Mode": "环境模式",
+  "Realistic": "真实",
+  "Immersive": "沉浸",
+  "Follow local conditions with occasional natural events.": "根据当地天气呈现环境，偶尔出现自然现象。",
+  "Follow local conditions with richer atmosphere and more frequent natural events.": "根据当地天气呈现更丰富的氛围，并更频繁地出现自然现象。",
+  "Wallpaper depth": "壁纸景深",
+  "Let effects pass in front of and behind features in your wallpaper.": "让特效在壁纸中的景物前后穿行。",
+  "Match macOS accent": "跟随 macOS 强调色",
+  "Pick a colour from the screen": "从屏幕取色",
+  "Colour preview": "颜色预览"
 }

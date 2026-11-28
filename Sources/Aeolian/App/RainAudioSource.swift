@@ -44,6 +44,7 @@ final class RainAudioSource {
     sh_rain_enqueue(storage.mixer,buffer.floatChannelData![0],buffer.floatChannelData![1],buffer.frameLength,rate,gain,pan) != 0
   }
   func control(ambient:Float,enabled:Bool) {sh_rain_control(storage.mixer,ambient,enabled ? 1:0)}
+  func wind(_ strength: Float) { sh_rain_wind(storage.mixer, strength) }
   func mix(softness:Float,duck:Float) {sh_rain_mix(storage.mixer,softness,duck)}
   func reset() {sh_rain_reset(storage.mixer)}
   var active:Bool {sh_rain_active(storage.mixer) != 0}

@@ -79,6 +79,42 @@ final class InteractionRegressionTests: XCTestCase {
     }
   }
 
+  func testFullscreenReconciliationParksTheSameDockAndWindowDeposits() throws {
+    let snow = SnowSimulation(width: 1000, height: 800, snowfall: .heavy)
+    snow.autumn = true
+    snow.thaws = false
+    let supports = [window(), window(99, x: 250, y: 5, width: 450, height: 60, dock: true)]
+    snow.updateWindows(supports, interval: 0.1)
+    for _ in 0..<2700 { _ = snow.step(dt: 1/60, cursor: SIMD2(-1000, -1000)) }
+    let sprites = UnsafeMutablePointer<Sprite>.allocate(capacity: 20000)
+    defer { sprites.deallocate() }
+    func positions() -> [SIMD2<Float>] {
+      let count = snow.writeSprites(into: sprites, capacity: 20000)
+      return (0..<count).map { sprites[$0].position }.sorted { a, b in a.x == b.x ? a.y < b.y : a.x < b.x }
+    }
+    let original = positions()
+    let dock = snow.groundSpriteCount
+    XCTAssertGreaterThan(dock, 0)
+    snow.updateWindows([], interval: 0, restoresDesktop: true)
+    XCTAssertLessThan(positions().count, original.count)
+    snow.updateWindows(supports, interval: 0, restoresDesktop: true)
+    XCTAssertEqual(positions(), original)
+    XCTAssertEqual(snow.groundSpriteCount, dock)
+
+    let rain = WeatherSimulation(size: SIMD2(1000, 800), seed: 9)
+    rain.updateWindows(supports)
+    let basin = try XCTUnwrap(rain.water.first { $0.id == 99 })
+    for x: Float in [300, 320, 340] { basin.hit(x: x, amount: 27) }
+    let volume = basin.volume
+    XCTAssertGreaterThan(volume, 1)
+    rain.updateWindows([], restoresDesktop: true)
+    XCTAssertNil(rain.water.first { $0.id == 99 })
+    XCTAssertEqual(rain.particleCount, 0, "A departing Space must not shed water")
+    rain.updateWindows(supports, restoresDesktop: true)
+    XCTAssertTrue(rain.water.first { $0.id == 99 } === basin)
+    XCTAssertEqual(basin.volume, volume)
+  }
+
   func testDiagonalPointerStrokeDoesNotTouchUnrelatedPuddleAtBottomRight() {
     let sim = WeatherSimulation(size: SIMD2(1400, 900), seed: 1)
     sim.intensity = .off

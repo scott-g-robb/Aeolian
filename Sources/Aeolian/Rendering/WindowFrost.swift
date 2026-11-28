@@ -7,17 +7,17 @@ struct FrostState {
   private var clearing: Float = 0
   var isRecovering: Bool { clearing > 0 }
   mutating func clear() { clearing = 4 }
-  func isSettled(temperature: Float?) -> Bool {
-    clearing == 0 && abs(amount-Self.target(temperature: temperature)) < 0.0003
+  func isSettled(temperature: Float?, moisture: Float = 1) -> Bool {
+    clearing == 0 && abs(amount-Self.target(temperature: temperature) * moisture) < 0.0003
   }
   static func target(temperature: Float?) -> Float {
     guard let temperature, temperature.isFinite, temperature <= 0 else { return 0 }
     return min(1, 0.22 + max(0, -temperature) * 0.065)
   }
-  mutating func step(temperature: Float?, dt: Float) {
+  mutating func step(temperature: Float?, dt: Float, moisture: Float = 1) {
     let dissolving = clearing > 0
     clearing = max(0, clearing-dt)
-    let target = dissolving ? 0 : Self.target(temperature: temperature)
+    let target = dissolving ? 0 : Self.target(temperature: temperature) * moisture
     amount += (target-amount) * (1-exp(-dt/(dissolving ? 0.45 : target > amount ? 1.6 : 7)))
     if target == 0 && amount < 0.001 { amount = 0 }
   }
@@ -25,6 +25,7 @@ struct FrostState {
 
 final class WindowFrost {
   private let pipeline: MTLRenderPipelineState
+  private let glowPipeline: MTLRenderPipelineState
   struct Uniforms {
     var size: SIMD2<Float>
     var amount: Float
@@ -43,6 +44,8 @@ final class WindowFrost {
     colour.destinationRGBBlendFactor = .oneMinusSourceAlpha
     colour.destinationAlphaBlendFactor = .oneMinusSourceAlpha
     pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+    descriptor.fragmentFunction = library.makeFunction(name: "fireworkEdgeFragment")
+    glowPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
   }
 
   func encode(with encoder: MTLRenderCommandEncoder, size: SIMD2<Float>, amount: Float,
@@ -58,6 +61,29 @@ final class WindowFrost {
       encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
       encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
       encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4,instanceCount:4)
+    }
+  }
+
+  func encodeFireworkGlow(with encoder: MTLRenderCommandEncoder, size: SIMD2<Float>,
+    frames: [SIMD4<Float>], opacities: [Float], lights: [AtmosphereLight]) {
+    guard !frames.isEmpty, !lights.isEmpty else { return }
+    encoder.setRenderPipelineState(glowPipeline)
+    let frames = frames.prefix(128)
+    frames.withUnsafeBufferPointer {
+      encoder.setFragmentBytes($0.baseAddress!, length: $0.count * MemoryLayout<SIMD4<Float>>.stride, index: 1)
+    }
+    lights.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 2) }
+    for (i, frame) in frames.enumerated() {
+      let opacity = i < opacities.count ? opacities[i] : 1
+      guard opacity > 0.001, lights.contains(where: { light in
+        let nearest = SIMD2(min(frame.z, max(frame.x, light.point.x)), min(frame.w, max(frame.y, light.point.y)))
+        return simd_distance_squared(nearest, light.point) < light.radius * light.radius
+      }) else { continue }
+      var u = Uniforms(size: size, amount: opacity, index: UInt32(i), frame: frame,
+        details: SIMD4(18, 0, 0, Float(lights.count)))
+      encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
+      encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
+      encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 4)
     }
   }
 
@@ -82,6 +108,29 @@ final class WindowFrost {
     float2 q=abs(p-(rect.xy+rect.zw)*0.5)-extent+r;
     return length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;
   }
+  struct WindowLight { float2 point; float radius; float strength; float3 color; };
+  fragment float4 fireworkEdgeFragment(FrostVertex in [[stage_in]],constant FrostUniforms &u [[buffer(0)]],
+    constant float4 *windows [[buffer(1)]],constant WindowLight *lights [[buffer(2)]]) {
+    float d = -frostDistance(in.point,u.frame,u.details.x);
+    if(d <= 0.0 || d >= 26.0) discard_fragment();
+    for(uint i=0;i<u.index;i++) if(frostDistance(in.point,windows[i],18)<0.8) discard_fragment();
+    float3 ink = 0;
+    float total = 0;
+    for(uint i=0;i<uint(u.details.w);i++) {
+      WindowLight light = lights[i];
+      float2 offset = (in.point-light.point)/max(1.0,light.radius);
+      float r = dot(offset,offset);
+      float energy = light.strength * exp(-r*2.7) * (1.0-smoothstep(0.42,1.0,r));
+      ink += light.color * energy;
+      total += energy;
+    }
+    float rim = exp(-pow((d-2.2)/2.8,2.0))*0.58;
+    float feather = exp(-d*0.125)*0.58*(1.0-smoothstep(16.0,26.0,d));
+    float alpha = min(0.82,u.amount * smoothstep(0.0,1.1,d)*(rim+feather)*(1.0-exp(-total*1.9)));
+    if(alpha < 0.002) discard_fragment();
+    return float4(ink/max(total,0.001)*alpha,alpha);
+  }
+
   float frostNoise(float2 p) {
     float2 cell=floor(p),f=fract(p);
     f=f*f*(3-2*f);

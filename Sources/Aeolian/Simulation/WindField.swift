@@ -13,7 +13,7 @@ final class WindField {
   private(set) var base: Float = 0
 
   func update(
-    size: SIMD2<Float>, windows: [SIMD4<Float>], wind: Float, turbulence: Float, time: Double
+    size: SIMD2<Float>, windows: [SIMD4<Float>], wind: Float, turbulence: Float, time: Double, vortex: SIMD4<Float> = .zero
   ) {
     let columns = max(2, min(128, Int(ceil(size.x / spacing)) + 1))
     let rows = max(2, min(96, Int(ceil(size.y / spacing)) + 1))
@@ -29,6 +29,19 @@ final class WindField {
     cells.withUnsafeMutableBufferPointer { cells in
       windows.withUnsafeBufferPointer { windows in
         sh_build_wind(cells.baseAddress,columns,rows,spacing,windows.baseAddress,windows.count,wind,turbulence,Float(time))
+      }
+    }
+    if abs(vortex.w) > 0.001 && vortex.z > spacing {
+      let center = SIMD2(vortex.x, vortex.y)
+      for i in cells.indices {
+        let offset = SIMD2(Float(i % columns), Float(i / columns)) * spacing - center
+        let distance = simd_length(offset)
+        guard distance < vortex.z else { continue }
+        let radial = distance / vortex.z
+        let energy = 4 * radial * (1-radial) * (1-radial) * vortex.w * cells[i].z
+        let tangent = SIMD2(-offset.y, offset.x) * (energy / max(20, distance))
+        cells[i].x += tangent.x
+        cells[i].y += tangent.y
       }
     }
   }

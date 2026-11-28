@@ -6,6 +6,8 @@ final class WindowOcclusionMask {
   private let shape = CAShapeLayer()
   private var lastBounds = CGRect.null
   private var lastWindows: [CGRect] = []
+  private var lastPresentation: DesktopFramePresentation = .desktop
+  private var lastPinned = false
 
   static func visiblePath(in bounds: CGRect, excluding windows: [CGRect]) -> CGPath {
     let frames = windows.filter { $0.intersects(bounds) }
@@ -33,18 +35,39 @@ final class WindowOcclusionMask {
     return path
   }
 
-  func apply(to layer: CALayer, bounds: CGRect, excluding windows: [CGRect]) {
-    guard bounds != lastBounds || windows != lastWindows else { return }
+  func apply(to layer: CALayer, bounds: CGRect, excluding windows: [CGRect],
+    presentation: DesktopFramePresentation = .desktop, pinnedAcrossSpaces: Bool = false) {
+    guard bounds != lastBounds || windows != lastWindows || presentation != lastPresentation
+      || pinnedAcrossSpaces != lastPinned else { return }
     lastBounds = bounds
     lastWindows = windows
+    lastPresentation = presentation
+    lastPinned = pinnedAcrossSpaces
+    let offset: CGFloat
+    let region: CGRect
+    switch presentation {
+    case .desktop, .uncovering: offset = 0; region = bounds
+    case .hidden: offset = 0; region = .null
+    case .slide(let slide):
+      offset = slide.offset
+      region = bounds.intersection(slide.visible.offsetBy(dx: -offset, dy: 0))
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    if windows.isEmpty {
+    // AppKit carries native windows with the Space. Only an overlay pinned by
+    // the direct distribution needs to apply the observed translation itself.
+    layer.setAffineTransform(CGAffineTransform(translationX: pinnedAcrossSpaces ? offset : 0, y: 0))
+    if presentation == .desktop && windows.isEmpty {
       layer.mask = nil
     } else {
       shape.frame = bounds
       shape.fillColor = CGColor(gray: 1, alpha: 1)
-      shape.path = Self.visiblePath(in: bounds, excluding: windows)
+      var path = region.isNull ? CGMutablePath() : Self.visiblePath(in: region,
+        excluding: windows.map { $0.offsetBy(dx: -offset, dy: 0) })
+      if case .uncovering(let videoWindows) = presentation {
+        for video in videoWindows { path = path.subtracting(CGPath(rect: video, transform: nil)) }
+      }
+      shape.path = path
       layer.mask = shape
     }
     CATransaction.commit()
