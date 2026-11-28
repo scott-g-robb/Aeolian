@@ -148,6 +148,7 @@ final class Environment160Tests: XCTestCase {
       return nextSnapshot ?? displayed
     }, estimateDepth: { _ in
       estimates += 1
+      if estimates > 1 { try? await Task.sleep(for: .milliseconds(150)) }
       return WallpaperDepth(width: 2, height: 2, imageSize: CGSize(width: 256, height: 192), pixels: [0, 40, 120, 220])
     })
     let overlay = try XCTUnwrap(ScreenSnow(screen: screen, device: device,
@@ -170,14 +171,36 @@ final class Environment160Tests: XCTestCase {
     fullscreen = true
     overlay.watchWindows()
     try await waitUntil { overlay.covered }
+    let unchangedReturn = captures
+    nextSnapshot = moved
+    fullscreen = false
+    overlay.watchWindows()
+    try await waitUntil { captures > unchangedReturn }
+    XCTAssertTrue(overlay.hasWallpaperDepth, "A transient sample must not unbind the cached depth")
+    try await waitUntil { captures >= unchangedReturn + 3 }
+    XCTAssertTrue(overlay.hasWallpaperDepth)
+    XCTAssertEqual(estimates, 1, "An unchanged desktop must reuse the installed depth")
+
+    let spaceNotification = captures
+    overlay.spaceChanged()
+    try await waitUntil { captures > spaceNotification }
+    XCTAssertTrue(overlay.hasWallpaperDepth)
+    try await waitUntil { captures >= spaceNotification + 2 }
+    XCTAssertTrue(overlay.hasWallpaperDepth, "A late Space notification must keep the verified depth bound")
+    XCTAssertEqual(estimates, 1)
+
+    fullscreen = true
+    overlay.watchWindows()
+    try await waitUntil { overlay.covered }
     displayed = moved
     nextSnapshot = original
     let beforeReturn = captures
     fullscreen = false
     overlay.watchWindows()
     try await waitUntil { captures > beforeReturn }
-    XCTAssertFalse(overlay.hasWallpaperDepth, "A familiar first frame after fullscreen is still unverified")
-    try await waitUntil { overlay.hasWallpaperDepth }
+    XCTAssertTrue(overlay.hasWallpaperDepth, "Keep the cached map while verifying the new frame")
+    try await waitUntil { !overlay.hasWallpaperDepth }
+    try await waitUntil { overlay.hasWallpaperDepth && estimates == 2 }
     XCTAssertEqual(estimates, 2)
 
     overlay.setActive(false, asleep: true)

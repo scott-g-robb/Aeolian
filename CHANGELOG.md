@@ -2,6 +2,8 @@
 
 ## 0.16.0 — A living desktop
 
+- Build 100 keeps the cached wallpaper depth mask bound while verifying the desktop after fullscreen. An unchanged wallpaper keeps its lighting and occlusion across the transition.
+
 - Build 99 keeps the last effects frame available as fullscreen video closes. Particles move with the desktop during Space swipes and ease into and out of the pause. Stable wallpaper depth checks complete sooner.
 
 - Build 98 rechecks the displayed wallpaper after fullscreen, unlock, wake, Space changes and screen-saver exit. Settings and Live Weather icons follow the selected Aeolian accent.

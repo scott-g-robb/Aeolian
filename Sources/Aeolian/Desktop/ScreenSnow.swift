@@ -522,15 +522,17 @@ final class ScreenSnow {
 
   private func probeWallpaper() {
     guard wallpaperCapture == nil, CACurrentMediaTime() - wallpaperCaptureAt >= 48 else { return }
+    let needsConfirmation = !wallpaperCaptureAt.isFinite && wallpaperSignature != nil
     wallpaperCaptureAt = CACurrentMediaTime()
     let initialDelay = max(0, wallpaperCaptureNotBefore - wallpaperCaptureAt)
     let generation = wallpaperRequest, size = screen.frame.size
     wallpaperCapture = Task { @MainActor [weak self] in
       guard let self else { return }
+      var confirmingRetainedFrame = needsConfirmation
       defer {
         if generation == wallpaperRequest {
           wallpaperCapture = nil
-          if wallpaperSignature == nil { wallpaperCaptureAt = -.infinity }
+          if wallpaperSignature == nil || confirmingRetainedFrame { wallpaperCaptureAt = -.infinity }
         }
       }
       func canValidate() -> Bool {
@@ -550,11 +552,19 @@ final class ScreenSnow {
             previous = nil
             continue
           }
-          if let wallpaperSignature, sample.resembles(wallpaperSignature) { return }
-          wallpaperSignature = nil
-          installWallpaperDepth(nil)
           let prior = previous
           previous = sample
+          if let installed = wallpaperSignature {
+            let matches = sample.resembles(installed)
+            // The first sample after a Space transition can still be from the outgoing frame.
+            if confirmingRetainedFrame {
+              guard let prior, prior.resembles(installed) == matches else { continue }
+              confirmingRetainedFrame = false
+            }
+            if matches { return }
+            wallpaperSignature = nil
+            installWallpaperDepth(nil)
+          }
           guard let prior else { continue }
           guard sample.isStationary(comparedTo: prior) else {
             settleInterval = 0.58
@@ -780,7 +790,10 @@ final class ScreenSnow {
     } else if !fullScreen && !presentationSuspended && (wallpaperWasFullScreen || wallpaperNeedsRevalidation) {
       wallpaperWasFullScreen = false
       wallpaperNeedsRevalidation = false
-      wallpaperChanged()
+      // Verify the wallpaper in place. Removing the bound texture would restart
+      // the depth blend on the first live frame even for an unchanged desktop.
+      cancelWallpaperWork()
+      if !wasSuspended { watchWallpaper(immediately: true) }
     }
     if presentationSuspended != wasSuspended {
       let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
