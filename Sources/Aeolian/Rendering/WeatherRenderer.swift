@@ -265,7 +265,8 @@ final class WeatherRenderer {
   }
 
   func encodeWater(
-    with encoder: MTLRenderCommandEncoder, includeGround: Bool, viewport: CGRect? = nil
+    with encoder: MTLRenderCommandEncoder, includeGround: Bool, viewport: CGRect? = nil,
+    fireworkLights: ArraySlice<AtmosphereLight> = []
   ) {
     guard frames.count == 2 else { return }
     var u = uniforms
@@ -274,7 +275,7 @@ final class WeatherRenderer {
       u.viewport = SIMD4(Float(viewport.minX), Float(viewport.minY), 0, 0)
     }
     for (pool, offset) in pools where includeGround || !pool.belowDock {
-      drawPool(pool, offset: offset, encoder: encoder, uniforms: u)
+      drawPool(pool, offset: offset, encoder: encoder, uniforms: u, fireworkLights: fireworkLights)
     }
   }
 
@@ -359,23 +360,30 @@ final class WeatherRenderer {
     }
   }
 
-  func encodeGround(with encoder: MTLRenderCommandEncoder, height: Float, nativeFogBackground: Bool = false) {
+  func encodeGround(with encoder: MTLRenderCommandEncoder, height: Float, nativeFogBackground: Bool = false,
+    fireworkLights: ArraySlice<AtmosphereLight> = []) {
     guard frames.count == 2 else { return }
     var u = uniforms
     u.viewSize.y = height
     bindSmoke(encoder)
     for (pool, offset) in pools where pool.belowDock {
-      drawPool(pool, offset: offset, encoder: encoder, uniforms: u)
+      drawPool(pool, offset: offset, encoder: encoder, uniforms: u, fireworkLights: fireworkLights)
     }
     drawDecorations(encoder: encoder, uniforms: u, ground: true, placement: nativeFogBackground ? .foreground : .all)
   }
 
   private func drawPool(
-    _ pool: WaterSurface, offset: Int, encoder: MTLRenderCommandEncoder, uniforms: WeatherUniforms
+    _ pool: WaterSurface, offset: Int, encoder: MTLRenderCommandEncoder, uniforms: WeatherUniforms,
+    fireworkLights: ArraySlice<AtmosphereLight>
   ) {
     var u = uniforms
     u.surface = SIMD4(pool.origin.x, pool.origin.y, pool.width, pool.top + 2)
-    u.climate = SIMD4(pool.foam,pool.foamCenter,pool.foamRadius,0)
+    let reflectedLights = fireworkLights.filter { light in
+      let extent = max(26, light.radius * 0.55) + 12
+      return light.point.y > pool.origin.y + pool.top && light.point.x + extent >= pool.origin.x
+        && light.point.x - extent <= pool.origin.x + pool.width
+    }
+    u.climate = SIMD4(pool.foam, pool.foamCenter, pool.foamRadius, Float(reflectedLights.count))
     let relevant = simulation.ripples.filter { abs($0.point.y - pool.origin.y) < 4 }
     u.details = SIMD4(
       Float(pool.heights.count), Float(relevant.count), Float(min(128, pool.blockers.count)),
@@ -390,6 +398,12 @@ final class WeatherRenderer {
       &rippleData, length: rippleData.count * MemoryLayout<WaterRipple>.stride, index: 2)
     encoder.setFragmentBytes(
       &blockers, length: blockers.count * MemoryLayout<SIMD4<Float>>.stride, index: 3)
+    if reflectedLights.isEmpty {
+      var empty = AtmosphereLight(point: .zero, radius: 0, strength: 0, color: .zero)
+      encoder.setFragmentBytes(&empty, length: MemoryLayout<AtmosphereLight>.stride, index: 7)
+    } else {
+      reflectedLights.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 7) }
+    }
     encoder.setFragmentTexture(reflection ?? fallback, index: 0)
     encoder.setFragmentTexture(pointerTexture ?? fallback, index: 1)
     encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)

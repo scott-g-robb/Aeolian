@@ -167,12 +167,7 @@ let weatherShaderSource = """
                              constant float4 *liquid, float kind) {
       if(in.world.y>=u.screen.z)discard_fragment();
       if(kind==13.0 || kind==15.0 || (kind==2.0 && in.background>0.5) || (kind==7.0 && in.style<0.5)) {
-          for(int i=0;i<int(u.screen.w);i++) {
-              float4 b=windows[i];float2 centre=(b.xy+b.zw)*0.5,halfSize=(b.zw-b.xy)*0.5;
-              float corner=min(18.0,min(halfSize.x,halfSize.y));
-              float2 q=abs(in.world-centre)-halfSize+corner;
-              if(length(max(q,0.0))+min(max(q.x,q.y),0.0)<=corner)discard_fragment();
-          }
+          if(coversDesktopPoint(in.world,windows,uint(u.screen.w)))discard_fragment();
       }
       float2 p=in.uv*2.0-1.0;float radius=length(p);float alpha=in.color.a;float3 color=in.color.rgb;
       if(kind>=16.0 && kind<=18.0) {
@@ -417,6 +412,8 @@ let weatherShaderSource = """
       float4 mapping, texture2d<float> depth, float kind) {
       float feather = kind == 2.0 || kind == 7.0 || kind == 8.0 || kind == 12.0 || kind == 15.0 ? 0.12 : 0.045;
       float d = in.wallpaperDepth;
+      if (u.viewport.w <= 0 || coversDesktopPoint(in.world, windows, uint(u.screen.w)))
+          return shadeWeather(in,u,blockers,smoke,windows,scene,liquid,kind);
       float visible = wallpaperVisibility(depth, in.world, u.screen.xy, mapping, d, feather);
       float attenuation = mix(1.0, visible * mix(0.74, 1.0, d), u.viewport.w);
       if (attenuation < 0.002) discard_fragment();
@@ -447,9 +444,11 @@ let weatherShaderSource = """
       float result=0.5*((2*b)+(-a+c)*t+(2*a-5*b+4*c-d)*t*t+(-a+3*b-3*c+d)*t*t*t);
       return clamp(result,max(0.0,min(b,c)-0.2),max(b,c)+0.2);
   }
+  struct WaterLight { float2 point; float radius; float strength; float3 color; };
   fragment float4 waterFragment(WaterOut in [[stage_in]],constant float *heights [[buffer(0)]],
       constant WeatherUniforms &u [[buffer(1)]],constant WaterRipple *ripples [[buffer(2)]],
-      constant float4 *blockers [[buffer(3)]],texture2d<float> scene [[texture(0)]],texture2d<float> pointerImage [[texture(1)]]) {
+      constant float4 *blockers [[buffer(3)]],constant WaterLight *lights [[buffer(7)]],
+      texture2d<float> scene [[texture(0)]],texture2d<float> pointerImage [[texture(1)]]) {
       float2 world=round(in.world*256.0)/256.0;
       if(world.y>=u.screen.z)discard_fragment();
       for(int i=0;i<int(u.details.z);i++){float4 b=blockers[i];if(world.x>=b.x && world.x<=b.z && world.y>=b.y && world.y<=b.w)discard_fragment();}
@@ -498,6 +497,22 @@ let weatherShaderSource = """
       if(all(pointerUV>=0.0) && all(pointerUV<=1.0) && u.pointer.x>0 && cursor.y>=u.surface.y-12 && cursor.y<=horizon+reach) {
           float4 mouse=pointerImage.sample(linearSample,pointerUV);
           reflected=mix(reflected,mouse.rgb,max(0.0,mouse.a)*0.82);
+      }
+      if(u.climate.w > 0.0) {
+          // Project burst colour into the shallow water band and break it up
+          // with the same normal already calculated for the surface ripples.
+          float fraction=saturate(y/max(depth,0.1));
+          float lightY=horizon+(1.0-fraction)*max(24.0,u.screen.y-horizon);
+          float lightX=world.x+clamp(normal.x,-0.8,0.8)*15.0;
+          float3 firework=0.0;
+          for(uint i=0;i<uint(u.climate.w);i++) {
+              WaterLight light=lights[i];
+              float2 delta=(float2(lightX,lightY)-light.point)/float2(max(26.0,light.radius*0.55),max(62.0,light.radius*0.78));
+              float falloff=saturate(1.0-dot(delta,delta));
+              firework+=light.color*(falloff*falloff*light.strength);
+          }
+          float shimmer=0.7+0.16*sin(world.x*0.21+fraction*16.0+u.time*4.0)+0.14*rings;
+          reflected+=firework*shimmer*0.70;
       }
       reflected = mix(reflected, reflected + float3(0.31,0.34,0.39), saturate(u.light.w-1));
       float fresnel=0.08+0.65*pow(saturate(1.0-y/max(depth,0.01)),3.0);

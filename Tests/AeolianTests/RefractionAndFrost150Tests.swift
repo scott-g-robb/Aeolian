@@ -99,6 +99,19 @@ final class RefractionAndFrost150Tests: XCTestCase {
     XCTAssertNotEqual(a,pixels(full),"Refraction must be driven by the captured background's pixels")
   }
 
+  func testFrostHoverEasesBothWaysWithoutARecoveryDelay() {
+    var hover = WindowFrostHover()
+    XCTAssertTrue(hover.update(42, at: 1))
+    XCTAssertEqual(hover.opacity(for: 42, at: 1), 1)
+    XCTAssertGreaterThan(hover.opacity(for: 42, at: 1.15), 0.5)
+    XCTAssertEqual(hover.opacity(for: 42, at: 1.35), 0)
+    XCTAssertTrue(hover.update(nil, at: 2))
+    XCTAssertGreaterThan(hover.opacity(for: 42, at: 2.06), 0)
+    XCTAssertLessThan(hover.opacity(for: 42, at: 2.20), 0.5)
+    XCTAssertEqual(hover.opacity(for: 42, at: 2.5), 1)
+    XCTAssertFalse(hover.isAnimating(at: 2.5))
+  }
+
   func testFrostGrowsInwardOnMaximizedWindowsWithoutCoveringControls() throws {
     let device = try XCTUnwrap(MTLCreateSystemDefaultDevice()), queue = try XCTUnwrap(device.makeCommandQueue())
     let target = try texture(device), frost = try WindowFrost(device:device,format:.rgba8Unorm)
@@ -113,6 +126,9 @@ final class RefractionAndFrost150Tests: XCTestCase {
     XCTAssertGreaterThan(visible,4000,"Frost must extend visibly inward over the glass")
     XCTAssertGreaterThan(peak,60)
     XCTAssertLessThanOrEqual(peak,97,"The soft inner frost remains translucent")
+    for x in [20, 42, 64, 90] {
+      XCTAssertGreaterThan(alpha(x, 572), 15, "The upper rim stays continuous across the title bar")
+    }
     for x in 0..<800 { for y in 576..<600 { XCTAssertEqual(alpha(x,y),0,"No exterior frost") } }
     for (x,y) in [(20,554),(42,554),(64,554),(400,300)] {
       XCTAssertEqual(alpha(x,y),0,"Traffic lights and document content remain clear")

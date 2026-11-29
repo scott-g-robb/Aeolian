@@ -112,6 +112,10 @@ final class Renderer: NSObject, MTKViewDelegate {
   private var coverIDs: [UInt32] = []
   private var frostBirths: [UInt32: Double] = [:]
   private var decorationFade=WindowDecorationFade()
+  private var frostHover = WindowFrostHover()
+  @discardableResult func setFrostHover(_ id: UInt32?, now: Double) -> Bool {
+    frostHover.update(id, at: now) && frostAmount > 0.001
+  }
   private var departingIDs=Set<UInt32>()
   @discardableResult func setDepartingWindows(_ ids:Set<UInt32>,now:Double)->Bool {
     let changed=ids != departingIDs
@@ -242,9 +246,26 @@ final class Renderer: NSObject, MTKViewDelegate {
   private let epoch = CACurrentMediaTime()
   private var animationTime: CFTimeInterval = 0
   private var presentationMotion = DesktopMotionRate()
-  // Retain one submitted surface while masked, without a readback or a second render target.
   private var lastPresentedDrawable: CAMetalDrawable?
   var retainsPresentationFrame: Bool { lastPresentedDrawable != nil }
+  var didPresentAfterResume: (() -> Void)?
+
+  // Copy once, while the last drawables are still held. Core Animation can
+  // discard Metal presentation surfaces for a window that stays occluded.
+  func snapshotPresentation(colorSpace: CGColorSpace, completion: @escaping ([CGImage?]) -> Void) {
+    guard let command = queue.makeCommandBuffer(), let blit = command.makeBlitCommandEncoder() else {
+      completion([])
+      return
+    }
+    let frames = [lastPresentedDrawable?.texture, dockOverlay?.presentedTexture, backgroundFogOverlay?.presentedTexture]
+      .map { $0.flatMap { FrozenOverlayFrame(texture: $0, device: device, blit: blit) } }
+    blit.endEncoding()
+    command.addCompletedHandler { result in
+      let images = result.status == .completed ? frames.map { $0?.image(colorSpace: colorSpace) } : []
+      DispatchQueue.main.async { completion(images) }
+    }
+    command.commit()
+  }
 
   init(device: MTLDevice, pixelFormat: MTLPixelFormat, simulation: SnowSimulation,
     inFlight: DispatchSemaphore = DispatchSemaphore(value: 2)) throws {
@@ -582,9 +603,10 @@ final class Renderer: NSObject, MTKViewDelegate {
       }
     #endif
     let interval = lastTime > 0 ? Float(min(now - lastTime, 0.05)) : 1 / Float(nativeFrameRate)
+    let rate = presentationRate(at: now - Double(interval) * 0.5)
     lastTime = now
-    let dt = interval * presentationRate(at: now)
-    if dt > 0.0001 {
+    let dt = interval * rate
+    if dt > 0 {
       animationTime += Double(dt)
       step(dt: dt, cursor: pointer, now: now, animationClock: epoch + animationTime)
     }
@@ -621,6 +643,19 @@ final class Renderer: NSObject, MTKViewDelegate {
       time: Float(animationTime.truncatingRemainder(dividingBy: 1000)))
     command.present(drawable)
     lastPresentedDrawable = drawable
+    if let didPresentAfterResume {
+      drawable.addPresentedHandler { presented in
+        guard presented.presentedTime > 0 else { return }
+        DispatchQueue.main.async { didPresentAfterResume() }
+      }
+      // A compositor can omit the presented callback for the hidden live
+      // layer. The owner confirms desktop visibility before exchanging layers.
+      let twoRefreshes = 2 / Double(max(1, nativeFrameRate))
+      command.addCompletedHandler { finished in
+        guard finished.status == .completed else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + twoRefreshes) { didPresentAfterResume() }
+      }
+    }
     let gpuProfile = profiling ? profileGPU : nil
     command.addCompletedHandler { [semaphore] finished in
       gpuProfile?.record(finished.gpuEndTime - finished.gpuStartTime)
@@ -631,7 +666,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
     submitted = true
     command.commit()
-    if hasStaticFrost && !activity.isActive(now: now) && !decorationFade.isFading(now:now)
+    if hasStaticFrost && !activity.isActive(now: now) && !decorationFade.isFading(now:now) && !frostHover.isAnimating(at: now)
       && frostBirths.values.allSatisfy({ now-$0 >= 1.2 }) { holdStaticFrame() }
     if profiling { profileEncode += CACurrentMediaTime() - profileSimulationEnd }
     #if DEBUG
@@ -787,10 +822,18 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
     var scenePass = pass
     var blooming = false
+    var edgeLights = environmentLights
+    if let lightningLight { edgeLights.append(lightningLight) }
+    let sunGain = max(environment.gains[Int(EnvironmentLayer.shafts.rawValue)],
+      layers.contains { $0.effect == .sunlight } ? 0.65 : 0)
+    if sunGain > 0.025 {
+      edgeLights.append(AtmosphereLight(point: SIMD2(environment.sample.sky.sunX * simulation.width, simulation.height * 0.82),
+        radius: max(120, simulation.width * 0.52), strength: sunGain * 0.35, color: SIMD3(1, 0.82, 0.52)))
+    }
     let needsScene = !separatesBackground || layers.contains {
       $0.weather.hasForegroundContent || $0.snow.simulation.spriteCount > 0 || $0.snow.simulation.hasSnow
     } || frostState.amount > 0.001 || heatState.amount > 0.001
-      || ((environment.hasCondensation || !environmentLights.isEmpty) && !coverFrames.isEmpty)
+      || ((environment.hasCondensation || !edgeLights.isEmpty) && !coverFrames.isEmpty)
     if hasFog, fogBloomTexture != nil, !bloomUnavailable,
       let target = pass.colorAttachments[0].texture {
       if fogBloom == nil {
@@ -811,8 +854,13 @@ final class Renderer: NSObject, MTKViewDelegate {
     if let target = pass.colorAttachments[0].texture {
       clip(encoder, width: target.width, height: target.height)
     }
-    let decoration=decorationFade.snapshot(now:CACurrentMediaTime())
-    if (frostState.amount > 0.001 || !environmentLights.isEmpty) && frost == nil && !frostUnavailable {
+    let decorationTime = CACurrentMediaTime()
+    let decoration = decorationFade.snapshot(now: decorationTime)
+    let edgeOpacities: [Float] = (frostState.amount > 0.001 || !edgeLights.isEmpty)
+      ? decoration.ids.enumerated().map { index, id in
+        decoration.opacities[index] * frostHover.opacity(for: id, at: decorationTime)
+      } : []
+    if (frostState.amount > 0.001 || !edgeLights.isEmpty) && frost == nil && !frostUnavailable {
       do { frost = try WindowFrost(device: device, format: format) }
       catch { frostUnavailable = true; NSLog("Aeolian: window edge shaders unavailable: \(error)") }
     }
@@ -823,8 +871,8 @@ final class Renderer: NSObject, MTKViewDelegate {
           // A restored window can report its final rectangular bounds before
           // Genie has finished. Let frost form only after that presentation,
           // instead of drawing a floating outline around the animated window.
-          let t = Float(min(1, max(0, (CACurrentMediaTime()-(frostBirths[id] ?? 0)-0.55)/0.65)))
-          return t*t*(3-2*t)*decoration.opacities[index]
+          let t = Float(min(1, max(0, (decorationTime-(frostBirths[id] ?? 0)-0.55)/0.65)))
+          return t*t*(3-2*t)*edgeOpacities[index]
         })
     }
     if heatState.amount > 0.001 {
@@ -841,7 +889,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         }, background: heatBackground, sourceBlend: heatSourceBlend)
     }
     for scene in layers {
-      scene.weather.encodeWater(with: encoder, includeGround: dockOverlay == nil)
+      scene.weather.encodeWater(with: encoder, includeGround: dockOverlay == nil, fireworkLights: environmentLights.suffix(4))
     }
     drawAtmosphere(layers, with: encoder, scale: scale, time: time,
       placement: separatesBackground ? .foreground : .all)
@@ -857,9 +905,9 @@ final class Renderer: NSObject, MTKViewDelegate {
           with: encoder, uniforms: u, saver: budget != .full)
       }
     }
-    if !environmentLights.isEmpty {
+    if !edgeLights.isEmpty {
       frost?.encodeFireworkGlow(with: encoder, size: SIMD2(simulation.width, simulation.height),
-        frames: decoration.frames, opacities: decoration.opacities, lights: environmentLights)
+        frames: decoration.frames, opacities: edgeOpacities, lights: edgeLights)
     }
     encoder.endEncoding()
     let hasBackground = layers.contains { $0.weather.hasBackgroundAtmosphere
@@ -872,7 +920,9 @@ final class Renderer: NSObject, MTKViewDelegate {
         drawEnvironment(with: background)
         for scene in layers {
           scene.weather.encodeAtmosphere(with: background, includeGround: true, placement: .nativeBackground)
-          if scene.dropsBehindWindows { scene.snow.encodePrepared(with: background, includeGround: dockOverlay == nil) }
+          if scene.dropsBehindWindows {
+            scene.snow.encodePrepared(with: background, includeGround: dockOverlay == nil, nativeBackground: true)
+          }
         }
       }
       background.endEncoding()
@@ -953,7 +1003,8 @@ final class Renderer: NSObject, MTKViewDelegate {
             screenSize: SIMD2(simulation.width,simulation.height), sourceBlend: heatSourceBlend)
         }
         for scene in layers {
-          scene.weather.encodeGround(with: ground, height: Float(dockOverlay.height), nativeFogBackground: backgroundFogOverlay != nil)
+          scene.weather.encodeGround(with: ground, height: Float(dockOverlay.height),
+            nativeFogBackground: backgroundFogOverlay != nil, fireworkLights: environmentLights.suffix(4))
           scene.snow.encodeGround(
             with: ground, height: Float(dockOverlay.height),
             scale: Float(frame.drawable.texture.width) / max(1, simulation.width))
@@ -1046,6 +1097,38 @@ final class Renderer: NSObject, MTKViewDelegate {
       height - 1,
       max(0, Int(ceil((simulation.height - top) / max(1, simulation.height) * Float(height)))))
     encoder.setScissorRect(MTLScissorRect(x: 0, y: inset, width: width, height: height - inset))
+  }
+}
+
+private struct FrozenOverlayFrame {
+  let buffer: MTLBuffer
+  let width: Int
+  let height: Int
+  let rowBytes: Int
+
+  init?(texture: MTLTexture, device: MTLDevice, blit: MTLBlitCommandEncoder) {
+    guard texture.pixelFormat == .bgra8Unorm else { return nil }
+    width = texture.width
+    height = texture.height
+    rowBytes = (width * 4 + 255) & ~255
+    guard let buffer = device.makeBuffer(length: rowBytes * height, options: .storageModeShared) else { return nil }
+    self.buffer = buffer
+    blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
+      sourceSize: MTLSize(width: width, height: height, depth: 1), to: buffer, destinationOffset: 0,
+      destinationBytesPerRow: rowBytes, destinationBytesPerImage: rowBytes * height)
+  }
+
+  func image(colorSpace: CGColorSpace) -> CGImage? {
+    let storage = Unmanaged.passRetained(buffer as AnyObject)
+    guard let provider = CGDataProvider(dataInfo: storage.toOpaque(), data: buffer.contents(), size: buffer.length,
+      releaseData: { info, _, _ in if let info { Unmanaged<AnyObject>.fromOpaque(info).release() } }) else {
+      storage.release()
+      return nil
+    }
+    let layout = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue))
+    return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes,
+      space: colorSpace, bitmapInfo: layout,
+      provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
   }
 }
 

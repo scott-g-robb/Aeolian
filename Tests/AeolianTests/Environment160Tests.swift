@@ -271,6 +271,15 @@ final class Environment160Tests: XCTestCase {
     let occluded = try render(device: device) { encoder in weather.encode(with: encoder, light: SIMD3(repeating: 1)) }
     XCTAssertGreaterThan(uncovered, 100)
     XCTAssertEqual(occluded, 0)
+    weather.windowOccluders = [SIMD4(0, 0, size.x, size.y)]
+    let overWindow = try render(device: device) { encoder in weather.encode(with: encoder, light: SIMD3(repeating: 1)) }
+    XCTAssertEqual(overWindow, uncovered, "A real window in front of the wallpaper disables its depth mask")
+    weather.cullsNativeOccluded = false
+    let behindWindow = try render(device: device) { encoder in
+      weather.prepare(light: SIMD3(repeating: 1))
+      weather.encodeAtmosphere(with: encoder, includeGround: true, placement: .nativeBackground)
+    }
+    XCTAssertEqual(behindWindow, 0, "Effects composited behind real windows still use wallpaper depth")
     XCTAssertGreaterThan(weather.simulation.particleCount, 0)
   }
 
@@ -323,6 +332,34 @@ final class Environment160Tests: XCTestCase {
     XCTAssertGreaterThan(red.x - red.z, 45)
     XCTAssertGreaterThan(blue.z - blue.x, 65)
     XCTAssertEqual(pixel(170, 340).w, 0)
+  }
+
+  func testFireworkColourReflectsInsideWaterWithoutChangingCoverage() throws {
+    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    let renderer = try WeatherRenderer(device: device, format: .bgra8Unorm, size: size, seed: 42)
+    let weather = renderer.simulation
+    weather.setEffect(.rain)
+    weather.evaporates = false
+    let pool = try XCTUnwrap(weather.water.first)
+    for x in stride(from: Float(0), through: size.x, by: 4) { pool.hit(x: x, amount: 12, impulse: 0) }
+    for _ in 0..<220 { weather.step(dt: 1/120, cursor: distantCursor) }
+    renderer.prepare(light: SIMD3(repeating: 1))
+    let plain = try renderImage(device: device) { renderer.encodeWater(with: $0, includeGround: true) }
+    let lights = [
+      AtmosphereLight(point: SIMD2(240, 320), radius: 160, strength: 1, color: SIMD3(1, 0, 0)),
+      AtmosphereLight(point: SIMD2(563, 320), radius: 160, strength: 1, color: SIMD3(0, 0, 1)),
+    ]
+    let lit = try renderImage(device: device) { renderer.encodeWater(with: $0, includeGround: true, fireworkLights: lights[...]) }
+    XCTAssertTrue(stride(from: 3, to: lit.count, by: 4).allSatisfy { plain[$0] == lit[$0] })
+    var red = 0, blue = 0
+    for i in stride(from: 0, to: lit.count, by: 4) {
+      if lit[i+3] == 0 { continue }
+      let x = i / 4 % Int(size.x)
+      if abs(x-240) < 40 { red = max(red, Int(lit[i+2]) - Int(plain[i+2])) }
+      if abs(x-563) < 40 { blue = max(blue, Int(lit[i]) - Int(plain[i])) }
+    }
+    XCTAssertGreaterThan(red, 15)
+    XCTAssertGreaterThan(blue, 15)
   }
 
   func testEveryNewLayerProducesPixelsThroughMetal() throws {

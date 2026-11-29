@@ -442,8 +442,10 @@ let shaderSource = """
 
   fragment float4 depthSpriteFragment(SpriteOut in [[stage_in]], float2 coord [[point_coord]],
       constant Uniforms &u [[buffer(1)]], constant float4 &mapping [[buffer(3)]],
+      constant float4 *windows [[buffer(4)]],
       texture2d<float> depth [[texture(1)]]) {
       float2 world = in.center + float2(coord.x - 0.5, 0.5 - coord.y) * in.pointSize / u.scale;
+      if (u.shake.w <= 0 || coversDesktopPoint(world, windows, uint(u.occluderCount))) return shadeSprite(in, coord, u);
       float visibility = mix(1.0, wallpaperVisibility(depth, world, u.viewSize, mapping, in.wallpaperDepth, 0.045), u.shake.w);
       if (visibility < 0.002) discard_fragment();
       return shadeSprite(in, coord, u) * visibility;

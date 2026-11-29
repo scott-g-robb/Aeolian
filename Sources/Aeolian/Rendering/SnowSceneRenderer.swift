@@ -103,7 +103,7 @@ final class SnowSceneRenderer {
 
   /// The same uploaded frame can be placed behind native windows without
   /// stepping physics, repacking sprites or advancing the buffer ring twice.
-  func encodePrepared(with encoder: MTLRenderCommandEncoder, includeGround: Bool = false) {
+  func encodePrepared(with encoder: MTLRenderCommandEncoder, includeGround: Bool = false, nativeBackground: Bool = false) {
     guard spriteBuffers.count == framesInFlight, heightBuffers.count == framesInFlight else { return }
     var uniforms = frameUniforms
     let uniformsLength = MemoryLayout<Uniforms>.stride
@@ -113,9 +113,19 @@ final class SnowSceneRenderer {
       if let wallpaperDepth, let depthSpritePipeline {
         var mapping = wallpaperDepth.coordinates
         uniforms.shake.w = wallpaperBlend
+        let windows = nativeBackground ? [] : simulation.windowFrames.prefix(128)
+        uniforms.occluderCount = Int32(windows.count)
         encoder.setRenderPipelineState(depthSpritePipeline)
         encoder.setFragmentTexture(wallpaperDepth.texture, index: 1)
         encoder.setFragmentBytes(&mapping, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
+        if windows.isEmpty {
+          var empty = SIMD4<Float>.zero
+          encoder.setFragmentBytes(&empty, length: MemoryLayout<SIMD4<Float>>.stride, index: 4)
+        } else {
+          windows.withUnsafeBufferPointer {
+            encoder.setFragmentBytes($0.baseAddress!, length: $0.count * MemoryLayout<SIMD4<Float>>.stride, index: 4)
+          }
+        }
       } else {
         encoder.setRenderPipelineState(spritePipeline)
       }

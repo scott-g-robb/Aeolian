@@ -110,14 +110,17 @@ final class WindowTracker {
   /// monitor can be delivered after another app has started its Genie animation.
   /// Hovering affects decoration only, never the physical ledge or deposits.
   func decorationDepartures(at location:CGPoint? = nil)->Set<CGWindowID> {
-    var ids=departingWindowIDs
+    guard let hover = hoveredWindowControls(at: location) else { return departingWindowIDs }
+    return departingWindowIDs.union([hover])
+  }
+
+  func hoveredWindowControls(at location: CGPoint? = nil) -> CGWindowID? {
     let global=location ?? pointer
     let local=CGPoint(x:global.x-screen.minX,y:screen.maxY-global.y)
     guard let index=covers.firstIndex(where:{$0.contains(local)}),index<coverIDs.count,
-      let frame=windowFrames[coverIDs[index]] else {return ids}
+      let frame=windowFrames[coverIDs[index]] else {return nil}
     let dx=local.x-frame.minX,dy=frame.maxY-local.y
-    if (25...68).contains(dx) && (9...52).contains(dy) {ids.insert(coverIDs[index])}
-    return ids
+    return (12...90).contains(dx) && (9...52).contains(dy) ? coverIDs[index] : nil
   }
   func beginMinimizing(_ id:CGWindowID,now:CFTimeInterval) {
     leaving[id]=now+1.2;presentationUntil=max(presentationUntil,now+0.65)
@@ -205,7 +208,7 @@ final class WindowTracker {
     watched = windowFrames.max {
       $0.value.width * $0.value.height < $1.value.width * $1.value.height
     }.map { ($0.key, $0.value) }
-    let shift = slideShift(from: before, to: windowFrames)
+    let shift = NSEvent.pressedMouseButtons == 0 ? Self.slideShift(from: before, to: windowFrames) : nil
     if shift != nil {
       slidingUntil = now + 0.3
       staying = Set(
@@ -266,19 +269,20 @@ final class WindowTracker {
 
   /// How far every window that moved slid sideways, by the same amount and unchanged otherwise, with no button held:
   /// nobody drags several windows at once, but a Space switch carries them all. Nil when they didn't.
-  private func slideShift(from before: [CGWindowID: CGRect], to now: [CGWindowID: CGRect])
+  static func slideShift(from before: [CGWindowID: CGRect], to now: [CGWindowID: CGRect])
     -> CGFloat?
   {
-    guard NSEvent.pressedMouseButtons == 0 else { return nil }
     var shift: CGFloat?
+    var moved = 0
     for (id, frame) in now {
       guard let old = before[id], old != frame else { continue }
       let dx = frame.minX - old.minX
       guard frame.size == old.size, abs(frame.minY - old.minY) < 0.5, abs(dx - (shift ?? dx)) < 1
       else { return nil }
       shift = dx
+      moved += 1
     }
-    return shift
+    return moved >= 2 ? shift : nil
   }
 
   /// Catches a minimize as it starts, from the click on the window's minimize button or ⌘M: the window list
@@ -365,6 +369,9 @@ final class WindowTracker {
     covers = []
     coverIDs = []
     applicationFrames = []
+    presentationFrames = [:]
+    fullscreenWindows = []
+    previousSlide = nil
   }
 
   /// Whether the watched window left the place the last poll found it, by a look at it alone: a fraction of the
@@ -481,10 +488,12 @@ final class WindowTracker {
 
   private var presentationFrames: [CGWindowID: CGRect] = [:]
   private var fullscreenWindows: Set<CGWindowID> = []
+  private var previousSlide: DesktopFrameSlide?
 
   /// One public geometry sample covers both video full screen and an animation across the display.
   func fullScreenGeometry(now: CFTimeInterval, observingMotion: Bool = false, trackingDesktop: Bool = false)
-    -> (fullScreen: Bool, moving: Bool, missionControl: Bool, crossing: Bool, slide: DesktopFrameSlide?, exitingWindows: [CGRect]) {
+    -> (fullScreen: Bool, moving: Bool, missionControl: Bool, crossing: Bool, slide: DesktopFrameSlide?,
+      exitingWindows: [CGRect], desktopPartiallyVisible: Bool) {
     let list = listedWindows(now: now)
     let missionControl = missionControlShows(in: list)
     var current: [CGWindowID: CGRect] = [:]
@@ -507,18 +516,31 @@ final class WindowTracker {
     }
     let crossing = missionControl ? [] : FullScreenDetection.crossingWindows(screen, windows: frames, safeAreaTop: safeAreaTop)
     let readDesktop = !missionControl && !fullScreen && (crossing.count == 1 || (crossing.isEmpty && trackingDesktop))
-    let slide = readDesktop ? FullScreenDetection.desktopSlide(in: screen, crossing: crossing,
-      desktopFrames: desktopFrames(in: list)) : nil
-    let changed = observingMotion && !fullScreen && current != previous
+    let presentationWindows = readDesktop ? (suppliedWindowList == nil
+      ? ListedWindow.all(in: CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)) : list) : []
+    let desktopFrames = desktopFrames(in: presentationWindows)
+    let slide = readDesktop ? FullScreenDetection.desktopSlide(in: screen, crossing: crossing, desktopFrames: desktopFrames) : nil
     let exiting = fullScreen ? [] : fullscreenWindows.sorted().compactMap { id -> CGRect? in
       guard let frame = current[id]?.intersection(screen), !frame.isEmpty else { return nil }
       return CGRect(x: frame.minX - screen.minX, y: screen.maxY - frame.maxY, width: frame.width, height: frame.height)
     }
-    return (fullScreen, changed || !crossing.isEmpty || slide != nil, missionControl, !crossing.isEmpty, slide, exiting)
+    // A settled oversized window can look like a crossing Space forever.
+    // Only extend the pause for changing desktop or fullscreen geometry.
+    let crossingChanged = current.contains { id, frame in crossing.contains(frame) && previous[id] != frame }
+    let exitingChanged = observingMotion && fullscreenWindows.contains { previous[$0] != current[$0] }
+    let moving = crossingChanged || exitingChanged || slide != previousSlide
+    let knownFullScreenCrossing = fullscreenWindows.contains { id in
+      current[id].map { crossing.contains($0) } ?? false
+    }
+    let wallpaperIsTranslated = slide.map { slide in
+      desktopFrames.contains { FullScreenDetection.isTranslatedDesktop($0, on: screen) && abs($0.minX - screen.minX - slide.offset) < 0.5 }
+    } ?? false
+    previousSlide = slide
+    return (fullScreen, moving, missionControl, !crossing.isEmpty,
+      slide, exiting, knownFullScreenCrossing || wallpaperIsTranslated)
   }
 
-  private func desktopFrames(in list: [ListedWindow]) -> [CGRect] {
-    let entries = suppliedWindowList != nil ? list : ListedWindow.all(in: CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID))
+  private func desktopFrames(in entries: [ListedWindow]) -> [CGRect] {
     let icons = Int(CGWindowLevelForKey(.desktopIconWindow))
     return entries.compactMap { entry in
       guard let layer = entry.layer, layer <= icons, entry.onScreen != false, (entry.alpha ?? 0) > 0.98,

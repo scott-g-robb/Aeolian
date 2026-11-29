@@ -5,30 +5,19 @@ import QuartzCore
 /// the main overlay sits above the Dock, where the snow would cover icons that grow under the pointer.
 /// The strip shares the main overlay's coordinates, with its origin at the bottom left of the screen.
 final class DockOverlay {
-  let window: OverlayWindow
+  private(set) var window: OverlayWindow
   private let layer = CAMetalLayer()
+  private let surface: OverlaySurfaceView
   private var screenFrame: CGRect
   private var scale: CGFloat = 1
-  private let occlusionMask = WindowOcclusionMask()
-  private var occludingWindows: [CGRect] = []
-  private var desktopFrame: DesktopFramePresentation = .desktop
   private var lastPresentedDrawable: CAMetalDrawable?
 
+  var presentedTexture: MTLTexture? { lastPresentedDrawable?.texture }
+  var hasFrozenFrame: Bool { surface.frozenFrame != nil }
+  func setFrozenFrame(_ image: CGImage?) { surface.setFrozenFrame(image) }
+
   func setOccludingWindows(_ frames: [CGRect]) {
-    occludingWindows = frames
-    updateOcclusion()
-  }
-
-  func setDesktopFrame(_ frame: DesktopFramePresentation) {
-    desktopFrame = frame
-    updateOcclusion()
-  }
-
-  private func updateOcclusion() {
-    occlusionMask.apply(
-      to: layer,
-      bounds: CGRect(x: 0, y: 0, width: screenFrame.width, height: height),
-      excluding: occludingWindows, presentation: desktopFrame, pinnedAcrossSpaces: window.isPinnedAcrossSpaces)
+    surface.setOccludingWindows(frames)
   }
 
   func setDetailedRendering(_ detailed: Bool) {
@@ -44,9 +33,9 @@ final class DockOverlay {
   private(set) var height: CGFloat = 1
 
   init(screen: NSScreen, device: MTLDevice, level: NSWindow.Level = OverlayWindow.belowDockLevel,
-    fixedSpace: Bool = true) {
+    fixedSpace: Bool = true, followsDesktopSpace: Bool = true) {
     screenFrame = screen.frame
-    window = OverlayWindow(screen: screen, level: level, fixedSpace: fixedSpace)
+    window = OverlayWindow(screen: screen, level: level, fixedSpace: fixedSpace, followsDesktopSpace: followsDesktopSpace)
     layer.device = device
     layer.pixelFormat = .bgra8Unorm
     layer.isOpaque = false
@@ -61,8 +50,8 @@ final class DockOverlay {
     let view = NSView(frame: CGRect(origin: .zero, size: screen.frame.size))
     view.layer = layer
     view.wantsLayer = true
-    view.autoresizingMask = [.width, .height]
-    window.contentView = view
+    surface = OverlaySurfaceView(drawableView: view)
+    window.contentView = surface
     place()
     window.orderFrontRegardless()
   }
@@ -70,6 +59,10 @@ final class DockOverlay {
   func fit(to screen: NSScreen) {
     screenFrame = screen.frame
     place()
+  }
+
+  func joinSettledDesktop(_ screen: NSScreen) {
+    window = window.onSettledDesktop(screen)
   }
 
   /// The next frame to draw into, cleared, with the strip resized first to reach `top`.
@@ -127,6 +120,5 @@ final class DockOverlay {
     // Keep point geometry and texture pixels paired, including non-Retina displays.
     layer.contentsScale = scale
     layer.drawableSize = CGSize(width: screenFrame.width * scale, height: height * scale)
-    updateOcclusion()
   }
 }

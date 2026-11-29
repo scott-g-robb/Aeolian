@@ -35,11 +35,7 @@ extension FullScreenDetection {
   }
 
   static func desktopSlide(in display: CGRect, crossing: [CGRect], desktopFrames: [CGRect]) -> DesktopFrameSlide? {
-    let translated = desktopFrames.filter { frame in
-      frame.width >= display.width - 4 && frame.height >= display.height - 4
-        && abs(frame.midY - display.midY) < 4 && abs(frame.minX - display.minX) > 0.5
-        && frame.intersects(display)
-    }
+    let translated = desktopFrames.filter { isTranslatedDesktop($0, on: display) }
     if crossing.isEmpty {
       // The fullscreen window may leave the list before the desktop finishes moving.
       let offsets = Set(translated.map { $0.minX - display.minX })
@@ -61,6 +57,11 @@ extension FullScreenDetection {
     guard desktop != nil || exposed.width > 64 else { return nil }
     let visible = (desktop.map { exposed.intersection($0) } ?? exposed).offsetBy(dx: -display.minX, dy: -display.minY)
     return DesktopFrameSlide(offset: desktop.map { $0.minX - display.minX } ?? inferredOffset, visible: visible)
+  }
+
+  static func isTranslatedDesktop(_ frame: CGRect, on display: CGRect) -> Bool {
+    abs(frame.width - display.width) <= 4 && abs(frame.height - display.height) <= 4
+      && abs(frame.midY - display.midY) < 4 && abs(frame.minX - display.minX) > 1.5 && frame.intersects(display)
   }
 }
 
@@ -90,9 +91,12 @@ struct DesktopPresentation {
 
   mutating func update(now: Double, fullScreen: Bool, moving: Bool, showOverFullScreen: Bool,
     fullyCovered: Bool = false, crossingFullScreen: Bool = false, slide: DesktopFrameSlide? = nil,
-    exitingWindows: [CGRect] = []) {
-    if moving { hold(at: now, horizontal: crossingFullScreen || slide != nil) }
-    settling = now < quietUntil
+    exitingWindows: [CGRect] = [], desktopPartiallyVisible: Bool = false) {
+    if moving {
+      hold(at: now, horizontal: crossingFullScreen || slide != nil)
+      if slide != nil { quietUntil = max(quietUntil, now + 0.34) }
+    }
+    settling = now < quietUntil || desktopPartiallyVisible
     if showOverFullScreen {
       hidden = false
       uncoveredSince = nil
@@ -101,7 +105,7 @@ struct DesktopPresentation {
       if fullyCovered || !settling { hidden = true }
     } else if hidden {
       // Keep the overlay hidden across gaps in geometry between two fullscreen Spaces.
-      if uncoveredSince == nil { uncoveredSince = now }
+      if desktopPartiallyVisible { uncoveredSince = nil } else if uncoveredSince == nil { uncoveredSince = now }
       if !settling, let uncoveredSince, now - uncoveredSince >= Self.quietTime {
         hidden = false
         self.uncoveredSince = nil
@@ -124,22 +128,35 @@ struct DesktopPresentation {
   }
 
   var needsFastSampling: Bool { settling || uncoveredSince != nil }
+  func isTrackingHorizontalMotion(at now: Double) -> Bool { now < horizontalUntil }
 }
 
 struct DesktopMotionRate {
-  private var start: Float = 1
+  private var start: Double = 1
+  private var velocity: Double = 0
   private(set) var target: Float = 1
   private var startedAt: Double = 0
   private var duration: Double = 0
 
   func rate(at now: Double) -> Float {
-    guard duration > 0 else { return target }
-    let t = Float(min(1, max(0, (now - startedAt) / duration)))
-    return start + (target - start) * t * t * (3 - 2 * t)
+    Float(min(1, max(0, sample(at: now).rate)))
+  }
+
+  private func sample(at now: Double) -> (rate: Double, velocity: Double) {
+    let goal = Double(target)
+    guard duration > 0, now - startedAt < duration else { return (goal, 0) }
+    let t = max(0, now - startedAt)
+    let decay = 9 / duration
+    let difference = start - goal
+    let slope = velocity + decay * difference
+    let envelope = exp(-decay * t)
+    return (goal + (difference + slope * t) * envelope, (velocity - decay * slope * t) * envelope)
   }
 
   mutating func ease(to speed: Float, at now: Double, over duration: Double) {
-    start = rate(at: now)
+    let previous = sample(at: now)
+    start = min(1, max(0, previous.rate))
+    velocity = previous.rate < 0 || previous.rate > 1 ? 0 : previous.velocity
     target = speed
     startedAt = now
     self.duration = duration

@@ -73,6 +73,7 @@ final class DockAndSunlight151Tests: XCTestCase {
     let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
     let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
     var offset: CGFloat? = nil
+    var nativeFullScreenSpace = false
     var geometrySamples = 0
     let tracker = WindowTracker(windowList: { _ in
       geometrySamples += 1
@@ -87,8 +88,19 @@ final class DockAndSunlight151Tests: XCTestCase {
         kCGWindowBounds as String: frame.dictionaryRepresentation]] as CFArray
     })
     let overlay = try XCTUnwrap(ScreenSnow(screen: screen, device: device, tracker: tracker,
-      fullScreenSpaceShowing: { _ in false }, snowOnWindows: { true }))
+      fullScreenSpaceShowing: { _ in nativeFullScreenSpace }, snowOnWindows: { true }))
     defer { overlay.close() }
+    let windows = [overlay.window, overlay.dock.window, overlay.backgroundFog.window]
+    func assertDesktopAttachment() throws {
+      for window in windows {
+        XCTAssertTrue(window.collectionBehavior.contains([.managed, .fullScreenNone]))
+        XCTAssertFalse(window.collectionBehavior.contains(.canJoinAllSpaces))
+        let host = try XCTUnwrap(window.contentView)
+        let drawable = try XCTUnwrap(host.subviews.first)
+        XCTAssertEqual(drawable.frame, host.bounds)
+        XCTAssertNil(host.layer?.mask)
+      }
+    }
     overlay.overFullScreen = false
     overlay.setScene(WeatherScene(primary: .leaves))
     overlay.setIntensity(.steady)
@@ -112,47 +124,75 @@ final class DockAndSunlight151Tests: XCTestCase {
     guard case .slide(let outgoing) = overlay.desktopFrame else { return XCTFail("Expected clipped desktop") }
     XCTAssertLessThan(outgoing.offset, 0)
     XCTAssertEqual(outgoing.visible.width, screen.frame.width * 0.35, accuracy: 0.01)
+    try assertDesktopAttachment()
     if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
       XCTAssertGreaterThan(overlay.frameCounts.presented, beforeSwipe.presented, "Motion should ease into the pause")
     }
     let frozen = overlay.frameCounts
     XCTAssertEqual(overlay.frameCounts.cleared, beforeSwipe.cleared)
 
+    nativeFullScreenSpace = true
     offset = 0
     overlay.watchWindows()
     XCTAssertTrue(overlay.covered)
     XCTAssertEqual(overlay.desktopFrame, .hidden)
     XCTAssertTrue(overlay.retainsPresentationFrame)
     RunLoop.main.run(until: Date().addingTimeInterval(0.17))
+    XCTAssertTrue(overlay.hasFrozenFrame, "The static frame must survive independently of the Metal layer")
+    let host = try XCTUnwrap(overlay.window.contentView as? OverlaySurfaceView)
+    let retained = try XCTUnwrap(host.frozenFrame)
+    let imageData = try XCTUnwrap(retained.dataProvider?.data)
+    let pixels = try XCTUnwrap(CFDataGetBytePtr(imageData))
+    XCTAssertTrue((0..<retained.height).contains { row in
+      stride(from: 3, to: retained.width * 4, by: 4).contains { pixels[row * retained.bytesPerRow + $0] > 0 }
+    }, "The retained image must contain rendered particles")
     let idleSamples = geometrySamples
-    RunLoop.main.run(until: Date().addingTimeInterval(0.60))
-    XCTAssertLessThanOrEqual(geometrySamples - idleSamples, 7)
+    RunLoop.main.run(until: Date().addingTimeInterval(5.0))
+    XCTAssertLessThanOrEqual(geometrySamples - idleSamples, 53)
+    XCTAssertTrue(host.frozenFrame === retained)
     XCTAssertEqual(overlay.frameCounts.presented, frozen.presented)
     XCTAssertEqual(overlay.frameCounts.cleared, beforeSwipe.cleared)
 
+    // The window census can lose the outgoing app before the Space changes.
+    // The cache must remain in the compositor under the opaque native app.
+    offset = nil
+    overlay.watchWindows()
+    XCTAssertEqual(overlay.desktopFrame, .hidden)
+    for window in windows {
+      XCTAssertNil(window.contentView?.layer?.mask)
+      XCTAssertTrue(window.behindFullScreenWindow)
+    }
+    XCTAssertTrue(host.frozenFrame === retained)
+    XCTAssertTrue(host.subviews.contains { !$0.isHidden && ($0.layer?.contents as AnyObject?) === retained })
     overlay.noteHorizontalSpaceGesture()
     offset = -screen.frame.width * 0.35
     overlay.watchWindows()
     guard case .slide(let incoming) = overlay.desktopFrame else { return XCTFail("Expected the retained frame during the return swipe") }
     XCTAssertGreaterThan(incoming.offset, 0)
     XCTAssertEqual(incoming.visible.width, screen.frame.width * 0.35, accuracy: 0.01)
-    let layer = try XCTUnwrap(overlay.window.contentView?.layer)
-    XCTAssertEqual(layer.affineTransform().tx, overlay.window.isPinnedAcrossSpaces ? incoming.offset : 0, accuracy: 0.01)
-    let clip = try XCTUnwrap((layer.mask as? CAShapeLayer)?.path)
-    XCTAssertEqual(clip.boundingBox.width, incoming.visible.width, accuracy: 0.01)
-    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+    try assertDesktopAttachment()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.55))
+    XCTAssertTrue(overlay.hasFrozenFrame)
+    XCTAssertTrue(overlay.presentationSuspended, "A swipe held halfway must keep the desktop frozen")
+    XCTAssertEqual(overlay.desktopFrame, .slide(incoming))
     XCTAssertEqual(overlay.frameCounts.presented, frozen.presented)
     offset = nil
+    nativeFullScreenSpace = false
     overlay.spaceChanged()
     XCTAssertTrue(overlay.presentationSuspended)
-    XCTAssertEqual(overlay.desktopFrame, .slide(incoming))
-    RunLoop.main.run(until: Date().addingTimeInterval(0.21))
+    XCTAssertEqual(overlay.desktopFrame, .desktop)
+    XCTAssertTrue(overlay.hasFrozenFrame)
+    XCTAssertEqual(overlay.frameCounts.presented, frozen.presented)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.35))
     XCTAssertFalse(overlay.covered)
     XCTAssertFalse(overlay.presentationSuspended)
     XCTAssertEqual(overlay.desktopFrame, .desktop)
     XCTAssertGreaterThan(overlay.frameCounts.presented, frozen.presented)
+    XCTAssertFalse(overlay.hasFrozenFrame, "Only drop the cache after a live frame is ready")
     XCTAssertEqual(overlay.frameCounts.cleared, beforeSwipe.cleared)
     XCTAssertEqual(visibilityChanges, [1])
+    overlay.overFullScreen = true
+    for window in windows { XCTAssertTrue(window.collectionBehavior.contains(.canJoinAllSpaces)) }
   }
 
   func testVideoExitRevealsCachedDesktopBeforeRestartingMotion() {
@@ -163,12 +203,6 @@ final class DockAndSunlight151Tests: XCTestCase {
     XCTAssertEqual(presentation.frame, .uncovering([video]))
     XCTAssertTrue(presentation.suspended)
 
-    let canvas = CALayer(), mask = WindowOcclusionMask()
-    mask.apply(to: canvas, bounds: CGRect(x: 0, y: 0, width: 1000, height: 700), excluding: [],
-      presentation: presentation.frame)
-    let clip = (canvas.mask as? CAShapeLayer)?.path
-    XCTAssertEqual(clip?.contains(CGPoint(x: 900, y: 300)), true)
-    XCTAssertEqual(clip?.contains(CGPoint(x: 400, y: 300)), false)
     presentation.update(now: 2.09, fullScreen: false, moving: false, showOverFullScreen: false)
     XCTAssertEqual(presentation.frame, .desktop)
     XCTAssertFalse(presentation.suspended)
@@ -176,19 +210,51 @@ final class DockAndSunlight151Tests: XCTestCase {
 
   func testParticleMotionEasesIntoAndOutOfTheRetainedFrame() {
     var motion = DesktopMotionRate()
-    motion.ease(to: 0, at: 1, over: 0.24)
+    motion.ease(to: 0, at: 1, over: 0.70)
     XCTAssertEqual(motion.rate(at: 1), 1)
-    XCTAssertEqual(motion.rate(at: 1.12), 0.5, accuracy: 0.001)
-    XCTAssertLessThan(motion.rate(at: 1.20), 0.1)
-    XCTAssertEqual(motion.rate(at: 1.24), 0, accuracy: 0.001)
-    motion.ease(to: 1, at: 2, over: 0.28)
+    XCTAssertGreaterThan(motion.rate(at: 1.04), 0.90)
+    XCTAssertLessThan(motion.rate(at: 1.35), 0.08)
+    XCTAssertGreaterThan(motion.rate(at: 1.60), 0)
+    XCTAssertEqual(motion.rate(at: 1.71), 0, accuracy: 0.001)
+    motion.ease(to: 1, at: 2, over: 0.95)
     XCTAssertEqual(motion.rate(at: 2), 0)
-    XCTAssertEqual(motion.rate(at: 2.14), 0.5, accuracy: 0.001)
-    XCTAssertEqual(motion.rate(at: 2.28), 1, accuracy: 0.001)
-    motion.ease(to: 0, at: 3, over: 0.24)
-    let reversing = motion.rate(at: 3.06)
-    motion.ease(to: 1, at: 3.06, over: 0.28)
-    XCTAssertEqual(motion.rate(at: 3.06), reversing)
+    XCTAssertGreaterThan(motion.rate(at: 2.10), 0.20)
+    XCTAssertEqual(motion.rate(at: 2.96), 1, accuracy: 0.001)
+    motion.ease(to: 0, at: 3, over: 0.70)
+    let reversal = 3.12
+    let rate = motion.rate(at: reversal)
+    let velocity = (rate - motion.rate(at: reversal - 0.0001)) / 0.0001
+    motion.ease(to: 1, at: reversal, over: 0.95)
+    XCTAssertEqual(motion.rate(at: reversal), rate)
+    XCTAssertEqual((motion.rate(at: reversal + 0.0001) - rate) / 0.0001, velocity, accuracy: 0.02)
+  }
+
+  func testUnchangedCrossingGeometryCannotKeepTheDesktopPaused() {
+    let display = CGRect(x: 0, y: 0, width: 1000, height: 700)
+    let app = display.offsetBy(dx: 380, dy: 0)
+    let tracker = WindowTracker(windowList: { _ in
+      [[kCGWindowNumber as String: UInt32(83), kCGWindowOwnerPID as String: 99999,
+        kCGWindowOwnerName as String: "Fixture", kCGWindowLayer as String: 0, kCGWindowAlpha as String: 1,
+        kCGWindowBounds as String: app.dictionaryRepresentation]] as CFArray
+    })
+    tracker.screen = display
+    var presentation = DesktopPresentation()
+    for now in [1.0, 1.02, 1.05, 1.4] {
+      let geometry = tracker.fullScreenGeometry(now: now, observingMotion: presentation.suspended)
+      presentation.update(now: now, fullScreen: geometry.fullScreen, moving: geometry.moving, showOverFullScreen: false,
+        crossingFullScreen: geometry.crossing, slide: geometry.slide, desktopPartiallyVisible: geometry.desktopPartiallyVisible)
+      XCTAssertEqual(presentation.suspended, now < 1.4)
+    }
+    XCTAssertEqual(presentation.frame, .desktop)
+  }
+
+  func testOneMovingWindowDoesNotFreezeTheDesktopDecorations() {
+    let left = CGRect(x: 100, y: 40, width: 600, height: 500)
+    let right = CGRect(x: 760, y: 70, width: 480, height: 510)
+    let settled: [CGWindowID: CGRect] = [11: left, 12: right]
+    let moved = left.offsetBy(dx: 38, dy: 0)
+    XCTAssertNil(WindowTracker.slideShift(from: settled, to: [11: moved, 12: right]))
+    XCTAssertEqual(WindowTracker.slideShift(from: settled, to: [11: moved, 12: right.offsetBy(dx: 38, dy: 0)]), 38)
   }
 
   func testSwipeGeometryTracksTheDesktopAndRejectsTheGapBetweenFullscreenApps() throws {
@@ -199,13 +265,6 @@ final class DockAndSunlight151Tests: XCTestCase {
     let slide = try XCTUnwrap(FullScreenDetection.desktopSlide(in: display, crossing: single, desktopFrames: [desktop]))
     XCTAssertEqual(slide.offset, 584)
     XCTAssertEqual(slide.visible, CGRect(x: 584, y: 0, width: 616, height: 800))
-    let layer = CALayer(), mask = WindowOcclusionMask()
-    let bounds = CGRect(origin: .zero, size: display.size)
-    mask.apply(to: layer, bounds: bounds, excluding: [], presentation: .slide(slide))
-    XCTAssertTrue(layer.affineTransform().isIdentity, "AppKit already translates a native overlay")
-    XCTAssertEqual((layer.mask as? CAShapeLayer)?.path?.boundingBox, CGRect(x: 0, y: 0, width: 616, height: 800))
-    mask.apply(to: layer, bounds: bounds, excluding: [], presentation: .slide(slide), pinnedAcrossSpaces: true)
-    XCTAssertEqual(layer.affineTransform().tx, slide.offset)
     XCTAssertEqual(FullScreenDetection.desktopSlide(in: display, crossing: [], desktopFrames: [desktop]), slide)
     let second = FullScreenDetection.crossingWindows(display, windows: [app, desktop], safeAreaTop: 0)
     XCTAssertNil(FullScreenDetection.desktopSlide(in: display, crossing: second, desktopFrames: []))

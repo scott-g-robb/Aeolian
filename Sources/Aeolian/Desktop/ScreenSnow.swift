@@ -4,12 +4,13 @@ import MetalKit
 /// The snow on one display: its overlay window, simulation and renderer, the windows tracked on it and its light.
 final class ScreenSnow {
   let displayID: CGDirectDisplayID
-  let window: OverlayWindow
+  private(set) var window: OverlayWindow
   let dock: DockOverlay
   let backgroundFog: DockOverlay
   private var panelFrames: [CGRect] = []
   var simulation: SnowSimulation { renderer.simulation }
   private let view: MTKView
+  private let surface: OverlaySurfaceView
   private var frameClock: NativeFrameClock?
   private var renderingPaused: Bool {
     get { frameClock?.isPaused ?? view.isPaused }
@@ -23,11 +24,12 @@ final class ScreenSnow {
   private var presentationTimer: Timer?
   private var nextPresentationCheck: CFTimeInterval = -.infinity
   private var presentation = DesktopPresentation()
-  private var fullScreenWindowOccludesFrame = false
+  private var frozenFrameRevision = 0
+  private var freezeCapturePending = false
+  private var leftDesktopSpace = false
   private var checkingPresentation = false
   private var restoredVisibilityUntil: CFTimeInterval = -.infinity
   private var knownFullScreenSpaces: Set<UInt64>?
-  private let occlusionMask = WindowOcclusionMask()
   private var effect = WeatherEffect.snow
   private var appliedScene: WeatherScene?
   private var appliedIntensity: Snowfall?
@@ -57,15 +59,17 @@ final class ScreenSnow {
   var covered: Bool { presentation.hidden }
   var presentationSuspended: Bool { presentation.suspended }
   var desktopFrame: DesktopFramePresentation { presentation.frame }
-  private var compositorFrame: DesktopFramePresentation { fullScreenWindowOccludesFrame ? .desktop : desktopFrame }
   var retainsPresentationFrame: Bool { renderer.retainsPresentationFrame }
+  var hasFrozenFrame: Bool { surface.frozenFrame != nil || dock.hasFrozenFrame || backgroundFog.hasFrozenFrame }
   var overFullScreen = false {
     didSet {
       guard overFullScreen != oldValue else { return }
+      for overlay in overlayWindows { overlay.followDesktopSpace(!overFullScreen) }
       updatePlacement()
       checkCovered()
     }
   }
+  private var overlayWindows: [OverlayWindow] { [window, dock.window, backgroundFog.window] }
   private let snowOnWindows: () -> Bool
   private let fullScreenSpaceShowing: (CGDirectDisplayID) -> Bool
   private var asleep = false
@@ -256,29 +260,31 @@ final class ScreenSnow {
     renderer.configureLayers { _, weather in
       weather.reducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
-    window = OverlayWindow(screen: screen)
+    let followsDesktop = !Preferences.showOverFullScreen
+    window = OverlayWindow(screen: screen, followsDesktopSpace: followsDesktop)
     window.behindWindows = Preferences.behindWindows
     window.showsInScreenshots = Preferences.showInScreenshots
     overFullScreen = Preferences.showOverFullScreen
     // Keep the Dock's material below application windows from the outset.
     // Native occlusion follows zoom/restore continuously without moving or
     // clearing its deposits when a coverage threshold is crossed.
-    dock = DockOverlay(screen: screen, device: device, level: OverlayWindow.desktopLevel)
+    dock = DockOverlay(screen: screen, device: device, level: OverlayWindow.desktopLevel, followsDesktopSpace: followsDesktop)
     dock.window.behindWindows = Preferences.behindWindows
     dock.window.showsInScreenshots = Preferences.showInScreenshots
     renderer.dockOverlay = dock
     backgroundFog = DockOverlay(screen: screen, device: device,
-      level: OverlayWindow.desktopLevel, fixedSpace: false)
+      level: OverlayWindow.desktopLevel, fixedSpace: false, followsDesktopSpace: followsDesktop)
     backgroundFog.window.showsInScreenshots = Preferences.showInScreenshots
     renderer.backgroundFogOverlay = backgroundFog
     view = Self.makeView(device: device, size: screen.frame.size)
+    surface = OverlaySurfaceView(drawableView: view)
     dockCapture.failed = { [weak self] error in
       ScreenshotAccess.shared.invalidateIfDenied(error)
       self?.reflection.captureStopped(with: error)
     }
     tracker.usesSnapshotReflections = reflection.enabled || reflection.fogBloomEnabled || reflection.heatRefractionEnabled
 
-    renderer.cursorLocation = { [unowned window] in
+    renderer.cursorLocation = { [unowned self] in
       let mouse = NSEvent.mouseLocation
       return SIMD2(Float(mouse.x - window.frame.minX), Float(mouse.y - window.frame.minY))
     }
@@ -300,12 +306,20 @@ final class ScreenSnow {
       if panels != panelFrames { panelFrames = panels; updatePlacement() }
       let update = tracker.poll(now: now, eager: NSEvent.pressedMouseButtons != 0,
         frameInterval: (renderer.hasFog || renderer.hasWater) ? 1/Double(renderer.presentationFrameRate) : 1.0/62)
-      if tracker.fullScreenInView || update?.sliding == true {
+      if window.followsDesktopSpace && update?.sliding == true {
+        // The native Space carries the whole scene. WindowServer's translated
+        // rectangles must never be rendered into it a second time.
+        presentation.hold(at: now, horizontal: true)
         checkCovered(now: now)
+        return nil
+      }
+      let geometryChanged = geometryRevision != tracker.geometryRevision
+      if tracker.fullScreenInView || update?.sliding == true || (window.followsDesktopSpace && geometryChanged) {
+        checkCovered(now: now, verifyDesktopPosition: geometryChanged && window.followsDesktopSpace)
         if presentationSuspended { return nil }
       }
-      renderer.setDepartingWindows(tracker.decorationDepartures(),now:now)
-      let geometryChanged = geometryRevision != tracker.geometryRevision
+      renderer.setDepartingWindows(tracker.departingWindowIDs, now: now)
+      renderer.setFrostHover(tracker.hoveredWindowControls(), now: now)
       if geometryChanged {
         updatePlacement()
         geometryRevision = tracker.geometryRevision
@@ -343,6 +357,7 @@ final class ScreenSnow {
     renderer.rest = { [unowned self] in
       // An empty scene has no next draw callback to notice its last puddle dried.
       // End capture here as well, before pausing the display link.
+      clearFrozenFrame()
       reflection.stop()
       renderer.heatBackground = nil
       renderer.reflection = nil
@@ -367,7 +382,7 @@ final class ScreenSnow {
     view.preferredFramesPerSecond = renderer.nativeFrameRate
     measure()
     view.delegate = renderer
-    window.contentView = view
+    window.contentView = surface
     frameClock = NativeFrameClock(view: view, renderer: renderer)
     window.orderFrontRegardless()
     checkCovered()
@@ -386,11 +401,17 @@ final class ScreenSnow {
       if now >= nextPresentationCheck { checkCovered(now: now) }
       guard !presentationSuspended, simulation.snowfall != .off || hasContent else { return }
       if let update = tracker.poll(now: now, eager: false) {
-        if tracker.fullScreenInView || update.sliding { checkCovered(now: now) }
+        if window.followsDesktopSpace && update.sliding { presentation.hold(at: now, horizontal: true) }
+        let changed = window.followsDesktopSpace && geometryRevision != tracker.geometryRevision
+        if tracker.fullScreenInView || update.sliding || changed {
+          checkCovered(now: now, verifyDesktopPosition: changed)
+        }
         if presentationSuspended { return }
         renderer.updateWindows(update, onWindows: snowOnWindows())
       }
-      if renderer.setDepartingWindows(tracker.decorationDepartures(),now:CACurrentMediaTime()) {wake()}
+      let departuresChanged = renderer.setDepartingWindows(tracker.departingWindowIDs, now: now)
+      let hoverChanged = renderer.setFrostHover(tracker.hoveredWindowControls(), now: now)
+      if departuresChanged || hoverChanged { wake() }
       if geometryRevision != tracker.geometryRevision {
         geometryRevision=tracker.geometryRevision
         renderer.setCoverFrames(tracker.covers.map{SIMD4(Float($0.minX),Float($0.minY),Float($0.maxX),Float($0.maxY))},ids:tracker.coverIDs)
@@ -667,6 +688,9 @@ final class ScreenSnow {
     watchWallpaper()
     watchPresentation()
     if asleep || (!active && !presentationSuspended) {
+      // WindowServer can report an occluded window while it is still joining
+      // the desktop Space. Preserve the frozen image through that report.
+      if asleep || !hasContent { clearFrozenFrame() }
       dockCapture.stop()
       if wallpaperCapture != nil || wallpaperPending { cancelWallpaperWork() }
       reflection.stop()
@@ -684,12 +708,21 @@ final class ScreenSnow {
       return
     }
     if !active {
+      if !asleep && window.followsDesktopSpace && hasContent {
+        // Occlusion notifications can lead the Space census. Keep the last
+        // frame on its desktop even when the fullscreen geometry arrives late.
+        holdPresentationFrame()
+        return
+      }
       tracker.publicDockShelf = nil
       renderer.releaseFrames(of: view)
       frameClock?.isPaused = true
     }
     guard renderingPaused == active else { return }
-    if active { Renderer.fitDrawable(of: view) }
+    if active {
+      Renderer.fitDrawable(of: view)
+      prepareFrozenFrameHandoff()
+    }
     renderingPaused = !active
     if active { renderer.resetClock() }
   }
@@ -747,7 +780,6 @@ final class ScreenSnow {
   }
 
   private func updatePlacement() {
-    let local = CGRect(origin: .zero, size: screen.frame.size)
     let workingArea = screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
     let maximized = tracker.fullScreenInView ? nil : WindowCoverage.maximizedWindow(
       in: workingArea, windows: tracker.applicationFrames)
@@ -756,21 +788,18 @@ final class ScreenSnow {
     // Depth is a user choice, never a consequence of window coverage, zoom,
     // restoration or a transient presentation transform. Changing the whole
     // overlay's level makes existing particles teleport across real windows.
-    let occluders = panelFrames
-    if let layer = view.layer {
-      occlusionMask.apply(to: layer, bounds: local, excluding: occluders, presentation: compositorFrame,
-        pinnedAcrossSpaces: window.isPinnedAcrossSpaces)
-    }
-    dock.setOccludingWindows(occluders)
+    surface.setOccludingWindows(panelFrames)
+    dock.setOccludingWindows(panelFrames)
   }
 
-  private func checkCovered(now: CFTimeInterval = CACurrentMediaTime(), notify: Bool = true) {
+  private func checkCovered(now: CFTimeInterval = CACurrentMediaTime(), notify: Bool = true, verifyDesktopPosition: Bool = false) {
     guard !asleep, !exiting, !checkingPresentation else { return }
     checkingPresentation = true
     defer { checkingPresentation = false }
     nextPresentationCheck = now + 0.065
     let geometry = tracker.fullScreenGeometry(now: now, observingMotion: presentationSuspended,
-      trackingDesktop: presentation.needsFastSampling && desktopFrame != .desktop)
+      trackingDesktop: verifyDesktopPosition || presentation.isTrackingHorizontalMotion(at: now)
+        || (presentation.needsFastSampling && desktopFrame != .desktop))
     var moving = geometry.moving
     if let spaces = Spaces.fullScreen(on: displayID)?.spaces {
       if let knownFullScreenSpaces, !spaces.isSubset(of: knownFullScreenSpaces) { moving = true }
@@ -779,11 +808,20 @@ final class ScreenSnow {
     let fullScreen = geometry.fullScreen || fullScreenSpaceShowing(displayID) || (covered && geometry.missionControl)
     let wasSuspended = presentationSuspended
     let wasCovered = covered
-    let previousFrame = desktopFrame
-    let wasNativelyOccluded = fullScreenWindowOccludesFrame
     presentation.update(now: now, fullScreen: fullScreen, moving: moving, showOverFullScreen: overFullScreen,
-      fullyCovered: geometry.fullScreen, crossingFullScreen: geometry.crossing, slide: geometry.slide, exitingWindows: geometry.exitingWindows)
-    fullScreenWindowOccludesFrame = desktopFrame == .hidden && geometry.fullScreen
+      fullyCovered: geometry.fullScreen, crossingFullScreen: geometry.crossing, slide: geometry.slide,
+      exitingWindows: geometry.exitingWindows, desktopPartiallyVisible: geometry.desktopPartiallyVisible)
+    if presentationSuspended && !leftDesktopSpace && window.followsDesktopSpace && !window.isOnActiveSpace {
+      leftDesktopSpace = true
+    } else if !presentationSuspended {
+      leftDesktopSpace = false
+    }
+    // A separate fullscreen Space keeps the overlay offscreen on its own.
+    // Only video on the desktop needs the native player above the frozen scene.
+    let lowerForVideo = covered && !leftDesktopSpace
+    if window.behindFullScreenWindow != lowerForVideo {
+      overlayWindows.forEach { $0.behindFullScreenWindow = lowerForVideo }
+    }
     if fullScreen && !wallpaperWasFullScreen {
       wallpaperWasFullScreen = true
       cancelWallpaperWork()
@@ -800,15 +838,19 @@ final class ScreenSnow {
       fadeEndsAt = 0
       if presentationSuspended {
         restoredVisibilityUntil = -.infinity
-        renderer.easePresentation(to: 0, at: now, duration: reduceMotion || renderingPaused ? 0 : 0.24)
+        renderer.easePresentation(to: 0, at: now, duration: reduceMotion || renderingPaused ? 0 : 0.70)
         dockCapture.pause()
         if wallpaperCapture != nil { cancelWallpaperWork() }
         reflection.pause()
         placementTimer?.invalidate()
         placementTimer = nil
       } else {
+        window = window.onSettledDesktop(screen)
+        dock.joinSettledDesktop(screen)
+        backgroundFog.joinSettledDesktop(screen)
         renderer.setPresentationSuspended(false)
-        renderer.easePresentation(to: 1, at: now, duration: reduceMotion ? 0 : 0.28)
+        renderer.easePresentation(to: 1, at: now, duration: reduceMotion ? 0 : 0.95)
+        prepareFrozenFrameHandoff()
         restoredVisibilityUntil = now + 0.20
         let update = tracker.restoreDesktop(now: now)
         renderer.spaceChanged()
@@ -827,9 +869,6 @@ final class ScreenSnow {
       renderer.setPresentationSuspended(true)
       holdPresentationFrame()
     }
-    if previousFrame != desktopFrame || wasCovered != covered || wasNativelyOccluded != fullScreenWindowOccludesFrame {
-      applyDesktopFrame()
-    }
     if wasSuspended && !presentationSuspended {
       startPlacementWatcher()
       wake()
@@ -838,27 +877,41 @@ final class ScreenSnow {
     if notify && (presentationSuspended != wasSuspended || covered != wasCovered) { activityChanged() }
   }
 
-  private func applyDesktopFrame() {
-    let overlays = [window, dock.window, backgroundFog.window]
-    let belowFullScreen = fullScreenWindowOccludesFrame || (covered && window.behindFullScreenWindow)
-    // Leave the retained frame under the opaque video. WindowServer reveals
-    // it as the video shrinks, even before the next fullscreen geometry sample.
-    if belowFullScreen { overlays.forEach { $0.behindFullScreenWindow = true } }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    if let layer = view.layer {
-      occlusionMask.apply(to: layer, bounds: CGRect(origin: .zero, size: screen.frame.size),
-        excluding: panelFrames, presentation: compositorFrame, pinnedAcrossSpaces: window.isPinnedAcrossSpaces)
-    }
-    dock.setDesktopFrame(compositorFrame)
-    backgroundFog.setDesktopFrame(compositorFrame)
-    CATransaction.commit()
-    if !belowFullScreen { overlays.forEach { $0.behindFullScreenWindow = false } }
-  }
-
   private func holdPresentationFrame() {
     renderer.resetClock()
     if let frameClock { frameClock.holdFrame() } else { view.isPaused = true }
+    guard !freezeCapturePending, !hasFrozenFrame, !asleep else { return }
+    freezeCapturePending = true
+    frozenFrameRevision &+= 1
+    let revision = frozenFrameRevision
+    let displayColorSpace = screen.colorSpace?.cgColorSpace ?? CGColorSpaceCreateDeviceRGB()
+    renderer.snapshotPresentation(colorSpace: displayColorSpace) { [weak self] images in
+      guard let self, revision == frozenFrameRevision else { return }
+      freezeCapturePending = false
+      guard renderingPaused, !asleep, images.contains(where: { $0 != nil }) else { return }
+      surface.setFrozenFrame(images[0])
+      dock.setFrozenFrame(images[1])
+      backgroundFog.setFrozenFrame(images[2])
+    }
+  }
+
+  private func clearFrozenFrame() {
+    frozenFrameRevision &+= 1
+    freezeCapturePending = false
+    renderer.didPresentAfterResume = nil
+    surface.setFrozenFrame(nil)
+    dock.setFrozenFrame(nil)
+    backgroundFog.setFrozenFrame(nil)
+  }
+
+  private func prepareFrozenFrameHandoff() {
+    guard hasFrozenFrame || freezeCapturePending else { return }
+    let revision = frozenFrameRevision
+    renderer.didPresentAfterResume = { [weak self] in
+      guard let self, !presentationSuspended, revision == frozenFrameRevision,
+        window.occlusionState.contains(.visible) else { return }
+      clearFrozenFrame()
+    }
   }
 
   private func watchPresentation() {
@@ -894,8 +947,7 @@ final class ScreenSnow {
     light.invalidate()
     reflection.spaceChanged()
     tracker.watchClosely(now: now)
-    window.holdInPlace()
-    dock.window.holdInPlace()
+    overlayWindows.forEach { $0.holdInPlace() }
   }
 
   func windowGeometryChanged() {
@@ -961,7 +1013,7 @@ final class ScreenSnow {
     view.layer?.isOpaque = false
     view.colorPixelFormat = .bgra8Unorm
     view.clearColor = MTLClearColorMake(0, 0, 0, 0)
-    view.framebufferOnly = true
+    view.framebufferOnly = false
     (view.layer as? CAMetalLayer)?.maximumDrawableCount = 3
     view.preferredFramesPerSecond = 30
     view.autoresizingMask = [.width, .height]

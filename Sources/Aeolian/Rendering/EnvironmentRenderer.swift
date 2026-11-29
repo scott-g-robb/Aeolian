@@ -76,7 +76,7 @@ final class EnvironmentRenderer {
     var u = uniforms
     u.layer = layer.rawValue
     u.gain = gain
-    if let wallpaper {
+    if let wallpaper, layer != .condensation {
       u.mapping = wallpaper.coordinates
       u.depthBlend = depthBlend
     }

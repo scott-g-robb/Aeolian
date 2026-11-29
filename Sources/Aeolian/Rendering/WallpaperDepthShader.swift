@@ -1,4 +1,16 @@
 let wallpaperDepthShader = """
+  static bool coversDesktopPoint(float2 point, constant float4 *windows, uint count) {
+      for (uint i = 0; i < count; ++i) {
+          float4 rect = windows[i];
+          if (any(point < rect.xy) || any(point > rect.zw)) continue;
+          float2 halfSize = (rect.zw - rect.xy) * 0.5;
+          float corner = min(18.0, min(halfSize.x, halfSize.y));
+          float2 q = abs(point - (rect.xy + halfSize)) - halfSize + corner;
+          if (length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) <= corner) return true;
+      }
+      return false;
+  }
+
   static float wallpaperVisibility(texture2d<float> depth, float2 world, float2 size,
                                    float4 mapping, float particle, float feather) {
       if (particle >= 0.98) return 1.0;

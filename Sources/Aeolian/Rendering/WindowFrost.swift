@@ -1,5 +1,34 @@
 import MetalKit
 
+struct WindowFrostHover {
+  private struct Fade {
+    let start: Float
+    let target: Float
+    let began: Double
+    let duration: Double
+
+    func opacity(at now: Double) -> Float {
+      let t = Float(min(1, max(0, (now - began) / duration)))
+      return start + (target - start) * t * t * (3 - 2 * t)
+    }
+  }
+
+  private var hovered: UInt32?
+  private var fades: [UInt32: Fade] = [:]
+
+  @discardableResult mutating func update(_ id: UInt32?, at now: Double) -> Bool {
+    guard id != hovered else { return false }
+    fades = fades.filter { $0.key == hovered || $0.value.target == 0 || now < $0.value.began + $0.value.duration }
+    if let hovered { fades[hovered] = Fade(start: opacity(for: hovered, at: now), target: 1, began: now, duration: 0.48) }
+    if let id { fades[id] = Fade(start: opacity(for: id, at: now), target: 0, began: now, duration: 0.34) }
+    hovered = id
+    return true
+  }
+
+  func opacity(for id: UInt32, at now: Double) -> Float { fades[id]?.opacity(at: now) ?? 1 }
+  func isAnimating(at now: Double) -> Bool { fades.values.contains { now < $0.began + $0.duration } }
+}
+
 /// Soft frost grows inward over the glass, leaving controls and the working
 /// area clear. Its texture is static once formed and needs no desktop capture.
 struct FrostState {
@@ -144,9 +173,10 @@ final class WindowFrost {
     float d=frostDistance(in.point,u.frame,u.details.x);
     if(d>=0 || d < -26) return 0;
     for(uint i=0;i<u.index;i++) if(frostDistance(in.point,windows[i],18)<0.8) return 0;
-    // A feathered clear pocket protects the complete traffic-light area.
-    float4 controls=float4(u.frame.x+5,u.frame.w-40,u.frame.x+97,u.frame.w-7);
-    float safe=u.details.z>0 ? smoothstep(0.0,7.0,frostDistance(in.point,controls,8)) : 1;
+    // Keep the frost continuous along the rim, with a shallower upper band
+    // that leaves room for title-bar controls wherever the window places them.
+    float upperBand=1.0-smoothstep(32.0,48.0,u.frame.w-in.point.y);
+    float safe=u.details.z>0 ? 1.0-upperBand*smoothstep(7.0,12.0,-d) : 1.0;
     if(safe==0) return 0;
     float2 p=in.point-u.frame.xy+float2(u.details.y*0.37,u.details.y*0.19);
     float cloud=frostNoise(p*0.045)*0.65+frostNoise(p*0.11+13.7)*0.35;
